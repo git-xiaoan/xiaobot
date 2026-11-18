@@ -1,0 +1,31 @@
+# 依赖与版本控制
+node_modules
+.git
+
+# 锁文件
+pnpm-lock.yaml
+package-lock.json
+yarn.lock
+
+# 配置文件（保持原缩进，不参与代码格式化）
+package.json
+pnpm-workspace.yaml
+.prettierrc
+
+# 文档不参与格式化
+/docs
+/.docs
+*.md
+
+# 运行时目录
+/data
+/logs
+/temp
+
+# 第三方插件不参与项目格式检查
+/plugins
+
+# 用户配置与默认配置（YAML 由项目自行维护）
+/config
+/resources
+

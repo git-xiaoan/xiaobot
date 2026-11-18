@@ -1,0 +1,347 @@
+# xiaobot SDK
+
+面向插件作者的稳定 API。插件只应从 `xiaobot/sdk` 导入，不要依赖 `xiaobot/sdk/internal` 或框架内部文件。
+
+插件与框架之间的**数据契约**（事件、消息段、动作与响应）见 [`docs/protocol.md`](../docs/protocol.md)：它就是 OneBot v12。本文件只讲 SDK 怎么包装它。
+
+## 1. 最小插件
+
+插件放在 `plugins/<id>/` 下，入口由 `package.json` 的 `main` 指定：
+
+```text
+plugins/hello/
+├── package.json
+└── index.js
+```
+
+```json
+{
+    "name": "hello",
+    "version": "1.0.0",
+    "type": "module",
+    "main": "index.js"
+}
+```
+
+```js
+import { Plugin } from 'xiaobot/sdk';
+
+export default class Hello extends Plugin {
+    constructor() {
+        super({
+            title: '打招呼',
+            event: 'message',
+            rule: [{ reg: '^#hello$', fnc: 'hello' }],
+        });
+    }
+
+    async hello(e) {
+        await e.reply('你好，我是机器人');
+    }
+}
+```
+
+插件 ID 取 `package.json.name`，必须是合法目录名，不能包含 `/`。入口也可以导出多个类：
+
+```js
+export default [PluginA, PluginB];
+// 或 export default { plugins: [PluginA, PluginB] };
+```
+
+## 2. Plugin 声明
+
+```js
+super({
+    title: '插件显示名',
+    dsc: '插件说明',
+    event: 'message',
+    priority: 5000,
+    rule: [],
+    apps: [],
+    task: [],
+    interval: [],
+    configs: [],
+    provides: [],
+    inject: [],
+    injectOptional: [],
+});
+```
+
+| 字段 | 说明 |
+| --- | --- |
+| `title` | 插件或子模块显示名 |
+| `dsc` | 描述 |
+| `event` | 默认事件过滤器，可为字符串或字符串数组 |
+| `priority` | 默认规则优先级，数值越小越先执行 |
+| `rule` | 插件类规则，格式 `{ reg, fnc, event?, priority? }` |
+| `apps` | 功能模块对象数组，模块规则使用 `rules` |
+| `task` | 定时任务数组，格式 `{ cron, fnc, name? }` |
+| `interval` | 间隔任务数组，格式 `{ ms, fnc, name? }` |
+| `configs` | 默认配置复制声明 `{ source, target }` |
+| `provides` | 提供的跨插件服务名 |
+| `inject` | 必需的跨插件服务名 |
+| `injectOptional` | 可选的跨插件服务名 |
+
+插件类方法和模块方法会合并到同一个实例，方法名不能重复。规则中的字符串 `fnc` 必须能找到对应方法。
+
+### 功能模块
+
+模块是普通对象，除元数据外的字段必须是函数；目录和文件名由插件自行决定。
+
+```js
+// apps/echo.js
+export default {
+    title: '消息回复',
+    event: 'message',
+    rules: [{ reg: '^/echo\\s*(?<text>[\\s\\S]*)$', fnc: 'echo' }],
+
+    async echo(e) {
+        await e.reply(e.args.text);
+    },
+};
+```
+
+```js
+import { Plugin } from 'xiaobot/sdk';
+import echo from './apps/echo.js';
+
+export default class Example extends Plugin {
+    constructor() {
+        super({ title: '示例插件', apps: [echo] });
+    }
+}
+```
+
+模块可以声明 `onLoad`、`onStart`、`onPause`、`onResume`、`onStop`。模块按 `apps` 顺序启动，停止时按逆序执行；插件类钩子在模块钩子之后执行。
+
+## 3. 生命周期与资源
+
+可选钩子：
+
+```js
+async onLoad() {}   // 上下文已绑定，规则已登记，尚未接收事件
+async onStart() {}  // 插件激活后执行
+async onPause() {}  // 暂停：事件与 SDK 定时器已停，清理自有资源
+async onResume() {} // 恢复：重建 onPause 里释放的资源
+async onStop() {}   // 停用前执行
+```
+
+暂停只停事件与 SDK 定时器，线程与内存状态保留，不重跑 `onLoad` / `onStart`。`onPause` 与 `onResume` 必须成对：暂停时关掉的连接、定时任务，恢复时要重新建立。
+
+恢复是同步完成的：宿主等到 `onResume` 跑完、SDK 定时器重建完成才开事件闸门，所以事件不会在资源就绪前到达。
+
+**只有暂停/恢复走这两个钩子**：停用（`onStop`）、蓝绿重载、进程重启都不会触发它们。因此「先暂停再停用」时 `onStop` 面对的是已被 `onPause` 清理过的状态，清理逻辑要写成幂等（判空再清）。
+
+框架会自动清理规则、事件订阅、定时器、托管资源和渲染器。自行创建的 socket、子进程等资源必须在 `onStop()` 释放。
+
+```js
+const cancel = this.effect(() => {
+    const timer = setInterval(() => {}, 1000);
+    return () => clearInterval(timer);
+});
+
+cancel(); // 可提前释放
+```
+
+## 4. 事件与回复
+
+规则处理器唯一参数是 `Event` 对象 `e`：
+
+```js
+async handle(e) {
+    if (e.isMentioned) await e.reply(`收到：${e.text}`);
+}
+```
+
+常用字段：
+
+| 字段 | 含义 |
+| --- | --- |
+| `raw` | 原始 OneBot v12 事件 |
+| `id` / `time` | 事件 ID / 时间戳 |
+| `type` / `detailType` / `subType` | 事件类型 |
+| `self` | 当前机器人身份 `{ platform, user_id }` |
+| `userId` / `groupId` / `channelId` / `guildId` | 会话身份 |
+| `message` | 消息段数组 |
+| `text` / `msg` | 全部 text 段拼接后的文本 |
+| `alt` | 消息替代文本 |
+| `messageId` | 当前消息 ID |
+| `isMentioned` | 是否提及机器人或全体 |
+| `isPrivate` / `isGroup` / `isChannel` | 会话类型 |
+| `replyTarget` | 自动推导的回复目标，没有目标时为 `null` |
+| `match` | 规则正则匹配结果 |
+| `args` | 正则命名捕获组 |
+| `matched` | 完整匹配文本 |
+
+方法：
+
+```js
+await e.reply(message, { quote: true });
+await e.send(target, message);
+await e.sendPrivate(userId, message);
+await e.sendGroup(groupId, message);
+await e.recall(messageId);
+await e.getUser(userId);
+await e.getGroup(groupId);
+await e.getGroupMember(groupId, userId);
+```
+
+`reply()` 没有可回复会话时返回失败响应，不会抛出异常。动作失败通常通过响应中的 `status`、`retcode` 和 `message` 表示。
+
+### 事件过滤器
+
+规则或 `this.ctx.on()` 支持：
+
+```js
+'message'                         // type 或 detail_type
+'message.group'                   // type + detail_type
+'message.group.normal'            // normal 不严格比较 sub_type
+{ type: 'notice', platform: 'qq' } // 对象浅匹配
+['message', 'notice']              // 逻辑或
+(event, meta) => true              // 自定义谓词
+```
+
+## 5. Bot、账号与动作
+
+没有事件对象的场景，例如定时任务，使用 `this.bot(accountId)`：
+
+```js
+const bot = this.bot();
+await bot.sendGroup('10001', '早上好');
+await bot.getGroupList();
+await bot.call('get_group_info', { group_id: '10001' });
+await bot.callOrThrow('get_group_info', { group_id: '10001' });
+```
+
+常用 Bot 方法：
+
+```text
+send / sendPrivate / sendGroup
+deleteMessage
+getSelfInfo / getUserInfo
+getFriendList
+getGroupList / getGroupInfo
+getGroupMemberList / getGroupMemberInfo
+call / callOrThrow / callExtension
+```
+
+多账号时传入 `accountId`；不传时使用第一个在线账号。`this.accounts()` 返回只读账号快照，包含 `id`、`self`、`online`、`status`、`owners` 等字段。
+
+## 6. 消息段与日志
+
+```js
+import { logger, seg } from 'xiaobot/sdk';
+
+logger.info('收到消息', { userId: e.userId });
+
+await e.reply([
+    seg.text('你好 '),
+    seg.mention(e.userId),
+    seg.image('https://example.com/a.png'),
+]);
+```
+
+SDK 导出 `seg`、`createSegment`、`extractText`、`toAltMessage`。常用消息段包括 `text`、`image`、`mention`、`mentionAll`、`reply`；其它段可通过动态构造器或原始 `{ type, data }` 使用。
+
+## 7. 插件配置与存储
+
+### 多文件配置
+
+插件独占 `config/<插件 ID>/`，在声明中部署包内默认配置：
+
+```js
+super({
+    configs: [{ source: 'config/default.yaml', target: 'settings.yaml' }],
+});
+```
+
+目标文件已存在时不会覆盖。运行时：
+
+```js
+const prefix = this.configs.get('settings', 'replyPrefix', '');
+this.configs.set('settings', 'replyPrefix', '[bot] ');
+this.configs.setMany('settings', { enabled: true, limit: 10 });
+this.configs.delete('settings', 'limit');
+this.configs.all('settings');
+this.configs.file('settings').replace({ replyPrefix: '[bot] ' });
+```
+
+字段支持点号路径，例如 `user.profile.name`。配置文件根节点必须是对象；配置错误会抛出 `PluginError`。
+
+### 键值存储
+
+```js
+this.ctx.storage.set('count', 1);
+const count = this.ctx.storage.get('count', 0);
+this.ctx.storage.update('count', (value) => value + 1, 0);
+this.ctx.storage.delete('count');
+```
+
+支持 `get`、`set`、`has`、`delete`、`keys`、`clear`、`update`、`namespaceOf`。存储由 SDK 自己管理并落盘到 `data/storage/<插件ID>.json`，框架不参与，进程重启后仍在。
+
+## 8. 定时任务、渲染与服务
+
+### 定时器
+
+```js
+this.timers.interval(60_000, 'housekeep', '清理任务');
+this.timers.timeout(5_000, 'audit', '启动校验');
+this.timers.cron('0 0 8 * * *', 'morning', '早安播报');
+```
+
+`interval(ms, handler)`、`timeout(ms, handler)` 要求 `ms` 为正数；`cron()` 使用 node-schedule 表达式。
+
+第二个参数用**方法名**（不是闭包）：任务定义会持久化到 `data/timers/<插件ID>.json`，插件暂停、停用乃至进程重启后自动还原。传函数仍然可用，但只活在内存里，进程重启后不会恢复，启动时会告警。`timeout` 重启后按整段重新计时，不补跑已过期的部分。
+
+插件停用时任务自动取消，也可使用返回句柄的 `cancel()`。`timers.pause()` / `resume()` 由框架在暂停/恢复时调用，插件通常不需要手动处理。
+
+### HTML/图片渲染
+
+渲染依赖系统中的 Chrome、Chromium 或 Edge，可通过 `SHOTIUM_BROWSER` 指定路径：
+
+```js
+const png = await this.render.template('html/help', { title: '帮助' });
+const html = await this.render.markup('html/help', { title: '帮助' });
+const image = await this.render.html('<h1>hello</h1>');
+```
+
+模板放在插件包的 `resources/` 下，支持 `render.template`、`render.markup`、`render.html` 和 `render.file`。
+
+### 跨插件服务
+
+提供服务：
+
+```js
+this.ctx.provide('demo.echo', {
+    echo: (text) => `[bot] ${text}`,
+});
+```
+
+声明依赖并调用：
+
+```js
+super({ inject: ['demo.echo'] });
+
+const service = await this.ctx.service('demo.echo');
+const result = await service.echo('hello');
+```
+
+`inject` 是必需依赖，提供方不存在时插件不会正常启动；`injectOptional` 是可选依赖。服务名不能重复，方法调用必须是提供方公开的方法。
+
+## 9. 稳定导出
+
+`xiaobot/sdk` 公开导出：
+
+```text
+Plugin
+Event / Bot
+seg / createSegment / extractText / toAltMessage
+paths
+logger
+newId / withTimeout / messageOf / truncate / nowSeconds / Semaphore
+ok / fail
+RetCode / ActionError / PluginError
+AccountStatus
+```
+
+插件配置、存储、定时器、渲染器和服务通过 `this.ctx` 或 `Plugin` getter 使用。`sdk/internal` 只用于框架内部，不保证兼容性。

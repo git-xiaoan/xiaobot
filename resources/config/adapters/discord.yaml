@@ -1,0 +1,22 @@
+# 适配器类型：discord
+#
+# 文件名即适配器类型。这里写「这一类适配器怎么启动」的默认值：该类型下所有实例都继承
+# 这些字段，与开几个实例、实例连哪里无关。实例与账号写在 accounts.yaml。
+#
+# 需要改某一项时，把本文件拷贝到 config/adapters/discord.yaml 再改（同名逐字段合并）。
+# 这里不允许出现 type / name / accounts / enabled —— 它们属于实例。
+
+# 仅支持 gateway
+transport: gateway
+
+# 官方 API 基址
+api_base: https://discord.com/api/v10
+
+# 网关事件订阅位。需要精简权限时在实例里显式写
+# intents: 33281
+
+# 等待 READY 的超时（毫秒）
+ready_timeout: 20000
+
+# 单次 REST 请求超时（毫秒）
+request_timeout: 30000

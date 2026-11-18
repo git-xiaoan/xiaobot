@@ -1,0 +1,593 @@
+/**
+ * xiaobot 插件 SDK 类型声明
+ *
+ * 纯类型文件，零运行时开销。作用是让插件作者在 `this.ctx.` / `this.configs.`
+ * 上拿到补全与跳转 —— 实现仍在内核里，这里只描述契约。
+ *
+ * 用法：不用手动引用。`sdk/index.js` 顶部有 `/// <reference path>`，
+ * 编辑器解析 `xiaobot/sdk` 时会自动带上。
+ */
+
+// ── 全局路径 ────────────────────────────────────────────────
+
+/**
+ * 全局路径
+ *
+ * 硬编码不可配：目录布局一旦可配，就会出现「配置写错一个路径，数据写到别处」的事故。
+ * `ctx.paths` 与 `import { paths } from 'xiaobot/sdk'` 返回的是同一个冻结对象。
+ */
+export interface Paths {
+    /** 项目根 */
+    readonly root: string;
+    /** `<root>/resources/config/`，随代码分发的默认配置层 */
+    readonly defaultsDir: string;
+    /** `<root>/config/`，用户配置层；插件数据在 `<此目录>/<插件ID>/` */
+    readonly configDir: string;
+    /** `<root>/data/`，存储与账号状态 */
+    readonly dataDir: string;
+    /** `<root>/data/logs/` */
+    readonly logsDir: string;
+    /** `<root>/temp/`，可随时清空 */
+    readonly tempDir: string;
+    /** `<root>/plugins/`，插件包目录 */
+    readonly pluginsDir: string;
+    /** `<root>/package.json` */
+    readonly packageFile: string;
+}
+
+// ── 消息段 ───────────────────────────────────────────────────
+
+/** 消息段。`type` 是段类型，`data` 由各段自行定义 */
+export interface MessageSegment {
+    type: string;
+    data: Record<string, unknown>;
+}
+
+/**
+ * 消息段构造器，通过 `import { seg } from 'xiaobot/sdk'` 获得
+ *
+ * 文件类构造器（image / voice / audio / video / file）的入参统一归一成
+ * `data.file_id`：字符串原样、Buffer 转 `base64://`、对象透传。
+ */
+export interface SegmentBuilder {
+    text(text: string): MessageSegment;
+    image(input: string | Record<string, any>): MessageSegment;
+    voice(input: string | Record<string, any>): MessageSegment;
+    audio(input: string | Record<string, any>): MessageSegment;
+    video(input: string | Record<string, any>): MessageSegment;
+    file(input: string | Record<string, any>): MessageSegment;
+    mention(userId: string | number): MessageSegment;
+    mentionAll(): MessageSegment;
+    reply(messageId: string, userId?: string | number): MessageSegment;
+    [name: string]: (...args: any[]) => MessageSegment;
+}
+
+// ── 账号 ─────────────────────────────────────────────────────
+
+/** 账号快照（跨线程传的是纯数据，不是活的 Account 实例） */
+export interface AccountSnapshot {
+    id: string;
+    self: { platform: string; user_id: string };
+    adapterId: string;
+    /** 连接标识：`<adapterId>-<platform>-<user_id>`，仅用于展示与排查 */
+    connectionId: string | null;
+    /** `registered` | `online` | `degraded` | `offline` */
+    status: string;
+    /** `status` 的派生值：online / degraded 为真 */
+    online: boolean;
+    /** 状态的短句原因，如「连接已断开」 */
+    reason: string;
+    features: Record<string, unknown>;
+    /** `qps` / `min_interval`，未配置时为空对象 */
+    limits: Record<string, number>;
+    /** 能触发内核指令的 user_id */
+    owners: string[];
+    /** 最近一次状态变更时间（毫秒） */
+    updatedAt: number;
+}
+
+/** 动作响应（OneBot v12） */
+export interface ActionResponse<T = unknown> {
+    status: 'ok' | 'failed';
+    retcode: number;
+    data: T;
+    message: string;
+    echo?: string;
+}
+
+/** 动作目标 */
+export interface MessageTarget {
+    detail_type: 'private' | 'group' | 'channel';
+    user_id?: string;
+    group_id?: string;
+    guild_id?: string;
+    channel_id?: string;
+}
+
+/** Bot 门面：动作名收敛器，见 `docs/main-flow.md` 出站走廊 */
+export interface Bot {
+    readonly accountId: string;
+    readonly self: { platform: string; user_id: string } | null;
+    readonly account: AccountSnapshot | null;
+    /** 适配器声明的平台特性，已被账号级 `features` 覆盖 */
+    readonly features: Record<string, unknown>;
+
+    /** 原始调用，返回响应对象（可能 status=failed） */
+    call(action: string, params?: Record<string, unknown>): Promise<ActionResponse>;
+    /** 失败直接抛 ActionError，返回 data */
+    callOrThrow<T = unknown>(action: string, params?: Record<string, unknown>): Promise<T>;
+    /** 扩展动作，名字必须带 `prefix.` */
+    callExtension(action: string, params?: Record<string, unknown>): Promise<ActionResponse>;
+
+    send(target: MessageTarget, message: unknown): Promise<ActionResponse>;
+    sendPrivate(userId: string | number, message: unknown): Promise<ActionResponse>;
+    sendGroup(groupId: string | number, message: unknown): Promise<ActionResponse>;
+    deleteMessage(messageId: string): Promise<ActionResponse>;
+
+    getSelfInfo(): Promise<unknown>;
+    getUserInfo(userId: string | number): Promise<unknown>;
+    getGroupList(): Promise<unknown>;
+    getGroupMemberList(groupId: string | number): Promise<unknown>;
+    getFriendList(): Promise<unknown>;
+}
+
+// ── 事件 ─────────────────────────────────────────────────────
+
+/** 事件过滤器：省略 / 字符串点号写法 / 对象浅匹配 / 自定义谓词 / 数组取或 */
+export type EventFilter =
+    | null
+    | undefined
+    | string
+    | Record<string, unknown>
+    | ((event: RawEvent, meta?: EventMeta) => boolean)
+    | EventFilter[];
+
+export interface EventMeta {
+    adapterId?: string;
+    connectionId?: string;
+}
+
+/** 适配器产出的原始 v12 事件 */
+export interface RawEvent {
+    id: string;
+    time: number;
+    type: 'meta' | 'message' | 'notice' | 'request';
+    detail_type: string;
+    sub_type?: string;
+    self?: { platform: string; user_id: string };
+    user_id?: string;
+    group_id?: string;
+    channel_id?: string;
+    guild_id?: string;
+    message_id?: string;
+    message?: MessageSegment[];
+    alt_message?: string;
+    [key: string]: unknown;
+}
+
+/**
+ * 事件对象 `e`
+ *
+ * 无状态、一次性：生命周期等于一次插件调用，不承载跨事件数据。
+ */
+export interface Event {
+    /** 原始 v12 事件 */
+    readonly raw: RawEvent;
+    readonly meta: EventMeta;
+    readonly bot: Bot | null;
+    readonly account: AccountSnapshot | null;
+
+    readonly id: string;
+    readonly time: number;
+    readonly type: string;
+    readonly detailType: string;
+    readonly subType: string;
+    readonly self: { platform: string; user_id: string } | null;
+    readonly userId: string | null;
+    readonly groupId: string | null;
+    readonly channelId: string | null;
+    readonly guildId: string | null;
+    readonly messageId: string | null;
+
+    readonly message: MessageSegment[];
+    /** 全部 text 段拼接（不是只取首段） */
+    readonly text: string;
+    readonly msg: string;
+    readonly alt: string;
+    readonly isMentioned: boolean;
+    readonly isPrivate: boolean;
+    readonly isGroup: boolean;
+    readonly isChannel: boolean;
+    /** 由事件里实际存在的会话 ID 推导，不按 detail_type */
+    /**
+     * 回复目标
+     *
+     * 按实际存在的会话 ID 推导；三者都没有时为 `null`（这类事件无法回复）。
+     */
+    readonly replyTarget: MessageTarget | null;
+
+    /** 命中规则时由 RuleTable 挂上 */
+    match?: RegExpExecArray;
+    args?: Record<string, string>;
+    matched?: string;
+
+    reply(message: unknown, options?: { quote?: boolean }): Promise<ActionResponse>;
+    send(target: MessageTarget, message: unknown): Promise<ActionResponse>;
+    sendPrivate(userId: string | number, message: unknown): Promise<ActionResponse>;
+    sendGroup(groupId: string | number, message: unknown): Promise<ActionResponse>;
+    recall(messageId?: string): Promise<ActionResponse | null>;
+
+    getUser(userId: string | number): Promise<unknown>;
+    getGroup(groupId: string | number): Promise<unknown>;
+    getGroupMember(groupId: string | number, userId: string | number): Promise<unknown>;
+}
+
+// ── 存储 ─────────────────────────────────────────────────────
+
+/**
+ * 键值存储
+ *
+ * SDK 附加模块：自己落盘到 `data/storage/<插件ID>.json`，框架不参与。
+ * 读取同步（本地缓存），写入同步更新缓存并立即写入磁盘。
+ */
+export interface Storage {
+    get<T = unknown>(key: string, fallback?: T): T;
+    set<T = unknown>(key: string, value: T): T;
+    has(key: string): boolean;
+    delete(key: string): boolean;
+    keys(): string[];
+    clear(): void;
+    update<T = unknown>(key: string, updater: (value: T) => T, fallback?: T): T;
+    namespaceOf(child: string): Storage;
+}
+
+// ── 图片渲染（shotium） ─────────────────────────────────────
+
+export interface RenderOptions {
+    /** 视口宽度（CSS 像素），默认 800 */
+    width?: number;
+    /** 视口高度（CSS 像素）；整页截图时按内容自动调整 */
+    height?: number;
+    /** 像素密度，默认 2（二倍图） */
+    deviceScaleFactor?: number;
+    /** 截取整页，默认 true */
+    fullPage?: boolean;
+    type?: 'png' | 'jpeg';
+    /** jpeg 质量 1-100 */
+    quality?: number;
+    /** PNG 透明背景 */
+    transparent?: boolean;
+    /** 整体超时（毫秒），默认 20000 */
+    timeout?: number;
+    /** 等待该选择器出现后再截图 */
+    waitFor?: string | null;
+    /** 等待选择器的上限（毫秒） */
+    waitTimeout?: number;
+    /** 相对资源根目录 */
+    baseUrl?: string | null;
+}
+
+/**
+ * 渲染器（shotium）
+ *
+ * 依赖系统已安装的 Chrome / Chromium / Edge；可用环境变量 `SHOTIUM_BROWSER` 指定。
+ */
+export interface Renderer {
+    /** HTML 字符串 → 图片 Buffer */
+    html(source: string, options?: RenderOptions): Promise<Buffer>;
+    /** 本地 HTML 文件 → 图片 Buffer（相对资源按文件目录解析） */
+    file(file: string, options?: RenderOptions): Promise<Buffer>;
+    /** 插件 `resources/` 下的模板 → 图片 Buffer（art-template 语法子集） */
+    template(name: string, data?: Record<string, any>, options?: RenderOptions): Promise<Buffer>;
+    /** 只渲染模板，返回 HTML 文本 */
+    markup(name: string, data?: Record<string, any>): Promise<string>;
+}
+
+// ── 多文件配置（`config/<id>/*.yaml`） ──────────────────────
+
+/**
+ * 单文件句柄。`field` 支持点号路径（`'a.b.c'`）。
+ */
+export interface PluginConfigFile {
+    readonly name: string;
+    exists(): boolean;
+    all(): Record<string, any>;
+    get<T = unknown>(field: string, fallback?: T): T;
+    has(field: string): boolean;
+    set(field: string, value: unknown): Record<string, any>;
+    setMany(patch: Record<string, any>): Record<string, any>;
+    delete(field: string): Record<string, any>;
+    replace(data: Record<string, any>): Record<string, any>;
+    invalidate(): void;
+}
+
+/**
+ * 配置目录：一个插件独占 `config/<id>/`，目录下每个 yaml 是一份独立配置。
+ *
+ * 文件名只允许字母、数字、`_`、`-`、`.`。
+ */
+export interface PluginConfig {
+    readonly dir: string;
+    file(name: string): PluginConfigFile;
+    all(name: string): Record<string, any>;
+    get<T = unknown>(name: string, field?: string, fallback?: T): T;
+    set(name: string, field: string, value: unknown): Record<string, any>;
+    setMany(name: string, patch: Record<string, any>): Record<string, any>;
+    delete(name: string, field: string): Record<string, any>;
+    replace(name: string, data: Record<string, any>): Record<string, any>;
+    names(): string[];
+}
+
+// ── 日志 ─────────────────────────────────────────────────────
+
+/**
+ * 日志器
+ *
+ * 模块级单例，插件在**任意文件**里都能直接用，不需要框架把实例传进来：
+ *
+ * ```js
+ * import { logger } from 'xiaobot/sdk';
+ *
+ * logger.info('[Mcp] 已连接', { tools: 12 });
+ * ```
+ *
+ * 签名与 `console` 一致：多参数空格连接，`Error` 取堆栈、对象走 JSON。
+ * 框架只补时间与级别，不加归属列 —— 归属是内容的一部分，自己写进去。
+ */
+export interface Logger {
+    trace(...args: unknown[]): void;
+    debug(...args: unknown[]): void;
+    info(...args: unknown[]): void;
+    warn(...args: unknown[]): void;
+    error(...args: unknown[]): void;
+    fatal(...args: unknown[]): void;
+    /** `info` 的别名 */
+    log(...args: unknown[]): void;
+}
+
+/** 模块级日志器；写入端由运行时装配，插件不需要关心 */
+export const logger: Logger;
+
+// ── 定时器 ─────────────────────────────────────────────────
+
+/** 取消句柄 */
+export interface Disposable {
+    (): void;
+}
+
+/** 定时器句柄 */
+export interface TimerHandle {
+    cancel(): void;
+}
+
+/**
+ * 定时器
+ *
+ * 在插件自己的线程里创建，回调也在本线程执行。
+ * 插件停用时框架自动 `dispose()`，不需要自己保存取消句柄。
+ */
+export interface Timers {
+    /** 已登记且未触发的任务数 */
+    readonly size: number;
+    interval(ms: number, handler: () => unknown, label?: string): TimerHandle;
+    timeout(ms: number, handler: () => unknown, label?: string): TimerHandle;
+    /** cron 表达式：六段（含秒）或五段 */
+    cron(expression: string, handler: () => unknown, label?: string): TimerHandle;
+    /** 取消全部任务 */
+    dispose(): void;
+}
+
+// ── 上下文 ───────────────────────────────────────────────────
+
+/**
+ * 插件上下文 `this.ctx`
+ *
+ * 由宿主在 `setup` 阶段注入。规则、定时器、出图、事件分发都在 worker 线程本地执行，
+ * 只有需要内核能力的部分（动作调用、存储落库）才走 RPC。
+ */
+export interface PluginContext {
+    readonly pluginId: string;
+    readonly logger: Logger;
+    readonly log: Logger;
+    readonly meta: PluginMeta;
+    readonly seg: SegmentBuilder;
+
+    /** 热重载闸门：新实例 setup 期间为 false */
+    readonly enabled: boolean;
+
+    /** 插件数据目录 `config/<id>/`，首次启动自动创建 */
+    readonly configDir: string | null;
+    /** 多文件配置读写 */
+    readonly configs: PluginConfig | null;
+    /** 全局路径常量（只读），与 SDK 的 `paths` 导出是同一个对象 */
+    readonly paths: Paths;
+
+    /** 键值存储，命名空间已按插件隔离 */
+    readonly storage: Storage;
+    /** 定时器（interval / timeout / cron），随插件停用自动取消 */
+    readonly timers: Timers;
+
+    /** 图片渲染（shotium）：html / file / template / markup */
+    readonly render: Renderer;
+
+    /** 订阅事件；返回取消函数 */
+    on(filter: EventFilter, handler: (e: Event) => unknown): Disposable;
+    /** 注册内容规则（`super({ rule })` 的底层实现） */
+    rule(
+        reg: string | RegExp,
+        handler: (e: Event) => unknown,
+        options?: { event?: string; priority?: number }
+    ): Disposable;
+    /** 托管资源：卸载时自动释放 */
+    effect(factory: () => void | (() => void)): Disposable;
+
+    /** 登记跨插件服务（实现留在本线程，只把方法名报给内核） */
+    provide(name: string, impl: Record<string, (...args: any[]) => unknown>): void;
+    /** 取得远端服务代理，所有方法返回 Promise */
+    service(name: string): Record<string, (...args: any[]) => Promise<unknown>>;
+    hasService(name: string): boolean;
+
+    bot(accountId?: string): Bot;
+    accounts(): AccountSnapshot[];
+}
+
+/** 插件清单（`package.json` 里的标识信息） */
+export interface PluginMeta {
+    id: string;
+    name: string;
+    version: string;
+    description: string;
+    [key: string]: unknown;
+}
+
+// ── 插件声明 ─────────────────────────────────────────────────
+
+export interface RuleSpec {
+    reg: string | RegExp;
+    fnc: string | ((e: Event) => unknown);
+    event?: string;
+    priority?: number;
+}
+
+/**
+ * 插件基类
+ *
+ * ```ts
+ * export default class Demo extends Plugin {
+ *     constructor() { super({ title: '示例', rule: [{ reg: '^#帮助$', fnc: 'help' }] }); }
+ *     async help(e: Event) { await e.reply('…'); }
+ * }
+ * ```
+ *
+ * 生命周期钩子都可以不写；模块的同名钩子由框架驱动，覆盖时不需要 `super.onLoad()`。
+ * 只有暂停/恢复走 `onPause` / `onResume`；停用、蓝绿重载与进程重启都不会触发它们。
+ */
+export class Plugin {
+    constructor(spec?: PluginSpec);
+
+    /** 展开后的声明：规则、模块、子标题都在这里 */
+    readonly spec: {
+        title: string;
+        dsc: string;
+        titles: string[];
+        apps: PluginApp[];
+        rule: RuleSpec[];
+        provides: string[];
+        inject: string[];
+        injectOptional: string[];
+    };
+
+    /** 框架注入的上下文（`onLoad` 之前为 null） */
+    readonly ctx: PluginContext | null;
+
+    /** 当前正在处理的会话（规则处理器执行期间可用） */
+    readonly e: Event | null;
+
+    readonly title: string;
+    readonly dsc: string;
+    /** 插件数据目录 `config/<id>/` */
+    readonly configDir: string | null;
+    readonly configs: PluginConfig | null;
+    readonly paths: Paths;
+    readonly logger: Logger;
+    readonly log: Logger;
+    readonly render: Renderer;
+    /** 消息段构造器，等价于 SDK 的 `seg` */
+    readonly seg: SegmentBuilder;
+    /** 定时器：回调在本线程执行，`this` 为插件实例 */
+    readonly timers: Timers;
+
+    /** 机器人动作门面；多账号时传 `accountId`，不传取第一个在线账号 */
+    bot(accountId?: string): Bot | null;
+    /** 账号快照（同步、只读）：查机器人 QQ 与主人列表 */
+    accounts(): AccountSnapshot[];
+
+    /** 订阅全部事件（每条消息都过一遍）；插件停用时自动解除 */
+    observe(handler: (e: Event) => unknown): Disposable;
+    /** 托管资源：插件停用/卸载时自动执行返回的清理函数 */
+    effect(factory: () => void | (() => void)): Disposable;
+
+    onLoad(): Promise<void>;
+    onStart(): Promise<void>;
+    /** 暂停：事件与 SDK 定时器已停，清理自有资源 */
+    onPause(): Promise<void>;
+    /** 恢复：重建 `onPause` 里释放的资源 */
+    onResume(): Promise<void>;
+    onStop(): Promise<void>;
+}
+
+/** `super()` 的参数 */
+export interface PluginSpec {
+    /**
+     * 子类标识
+     *
+     * 插件名（ID）由 `package.json` 的 `name` 决定，代码里不声明。
+     * 一个插件包通常只导出一个 `Plugin` 子类，功能拆成若干 `apps`；
+     * 也可以导出多个子类，各自用自己的 `title` 标识。
+     */
+    title?: string;
+    dsc?: string;
+    /** 默认事件类型，默认 `'message'` */
+    event?: string | string[];
+    /** 数值越小越先执行，默认 5000 */
+    priority?: number;
+    /**
+     * 功能模块
+     *
+     * 纯对象，不实例化、没有独立生命周期：把规则 / 处理器 / 定时任务按功能
+     * 分组塞进来即可。规则的处理函数既能是类方法，也能来自模块的 `handlers`。
+     *
+     * 插件包 `apps/` 目录下的模块由框架自动扫描并追加到这里，
+     * 实际生效的是「显式声明的模块 + `apps/` 目录发现的模块」。
+     */
+    apps?: PluginApp[];
+    rule?: RuleSpec[];
+    provides?: string[];
+    inject?: string[];
+    injectOptional?: string[];
+    /**
+     * 默认配置文件声明
+     *
+     * `source` 相对插件包根目录，`target` 相对 `config/<插件 ID>/`。
+     * 首次启动自动拷贝；目标已存在则跳过（不覆盖用户改动）。
+     */
+    configs?: ConfigDeclaration[];
+}
+
+/**
+ * 功能模块
+ *
+ * 就是 `export default { … }` 出来的普通对象：放在插件包 `apps/` 目录下，
+ * 或在 `super({ apps: [...] })` 里直接声明。
+ * 规则与定时任务里的 `fnc` 优先在 `handlers` 里找，其次找插件类的方法。
+ */
+export interface PluginApp {
+    /** 插件列表里显示的子标题 */
+    title?: string;
+    /** 本模块规则的默认事件类型（优先级低于规则自身的 `event`） */
+    event?: string | string[];
+    /** 本模块规则的默认优先级（优先级低于规则自身的 `priority`） */
+    priority?: number;
+    /** 规则声明；处理器用 `handlers` 里的名字 */
+    rules?: RuleSpec[];
+    /** 处理器池：`this` 绑定到插件实例；不同模块之间重名会直接报错 */
+    handlers?: Record<string, (e: Event) => unknown>;
+    provides?: string[];
+    inject?: string[];
+    injectOptional?: string[];
+    configs?: ConfigDeclaration[];
+    /** 由插件类的生命周期按顺序驱动 */
+    onLoad?(plugin: Plugin): unknown;
+    onStart?(plugin: Plugin): unknown;
+    onPause?(plugin: Plugin): unknown;
+    onResume?(plugin: Plugin): unknown;
+    onStop?(plugin: Plugin): unknown;
+}
+
+/** 默认配置声明：`plugins/<id>/config/default.yaml` → `config/<id>/api.yaml` */
+export interface ConfigDeclaration {
+    /** 插件包内的相对路径，如 `'config/default.yaml'` */
+    source: string;
+    /** 目标文件名，如 `'api.yaml'`；不可为绝对路径或包含 `..` */
+    target: string;
+}

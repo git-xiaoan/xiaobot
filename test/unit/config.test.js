@@ -1,0 +1,451 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { loadConfig, readLayers } from '../../src/core/config/reader.js';
+import { collectErrors, deepMerge, normalize, substituteEnv } from '../../src/core/config/schema.js';
+import { isValidPlatform } from '../../src/shared/validate.js';
+import { makeTempDir } from '../helpers/temp-dir.js';
+import { DEFAULTS_DIR, PLUGINS_DIR } from '../../src/shared/paths.js';
+import { ConfigError } from '../../src/shared/errors.js';
+import { copyMissingConfigFiles } from '../../src/core/config/files.js';
+
+/** 本轮创建的临时目录，文件结束时统一清理 */
+const tempDirs = [];
+
+test.after(async () => {
+    for (const dir of tempDirs) {
+        await rm(dir, { recursive: true, force: true });
+    }
+});
+
+async function tempDir(prefix) {
+    const dir = await makeTempDir(prefix);
+    tempDirs.push(dir);
+    return dir;
+}
+
+/**
+ * 造一个假项目根，返回 { defaults, user } 两个路径
+ *
+ * 生产代码的目录是硬编码常量（`shared/paths.js`），`Config` 不接受注入。
+ * 因此这里不造 `Config`，而是把两个目录直接交给 `readLayers` ——
+ * “读哪些层”本来就是那份逻辑的入参，不是可配置路径。
+ */
+async function fakeProject(prefix) {
+    const root = await makeTempDir(prefix);
+    tempDirs.push(root);
+    const defaults = path.join(root, 'resources', 'config');
+    const user = path.join(root, 'config');
+    return { root, defaults, user };
+}
+
+/** 往目录里写文件，自动建父级 */
+async function write(dir, name, content) {
+    const file = path.join(dir, name);
+    await mkdir(path.dirname(file), { recursive: true });
+    await writeFile(file, content);
+    return file;
+}
+
+/** 用两个隔离目录加载配置（合并逻辑与 `Config` 无关） */
+function loadFrom(defaults, user, env = {}) {
+    return readLayers(
+        [
+            { dir: defaults, slot: 'defaults' },
+            { dir: user, slot: 'user' },
+        ],
+        { env }
+    );
+}
+
+/** 与 `Config.load()` 相同的降级方案，但目录由调用方给 */
+function loadWithFallback(defaults, user, env = {}) {
+    return loadConfig(
+        [
+            [
+                { dir: defaults, slot: 'defaults' },
+                { dir: user, slot: 'user' },
+            ],
+            [{ dir: defaults, slot: 'defaults' }],
+        ],
+        { env }
+    );
+}
+
+test('环境变量替换支持默认值', () => {
+    const env = { TOKEN: 'abc' };
+    assert.equal(substituteEnv('${TOKEN}', env), 'abc');
+    assert.equal(substituteEnv('${MISSING:-fallback}', env), 'fallback');
+    assert.throws(() => substituteEnv('${MISSING}', env), ConfigError);
+});
+
+test('递归替换数组与嵌套对象', () => {
+    const input = { a: '${X}', list: ['${X}', 1], nested: { b: '${X:-d}' } };
+    assert.deepEqual(substituteEnv(input, { X: 'v' }), { a: 'v', list: ['v', 1], nested: { b: 'v' } });
+});
+
+test('深度合并：对象递归、数组覆盖', () => {
+    const merged = deepMerge({ a: { b: 1, c: 2 }, list: [1, 2] }, { a: { c: 3 }, list: [9] });
+    assert.deepEqual(merged, { a: { b: 1, c: 3 }, list: [9] });
+});
+
+test('平台名格式校验', () => {
+    assert.equal(isValidPlatform('qq'), true);
+    assert.equal(isValidPlatform('zulip.my-instance'), true);
+    assert.equal(isValidPlatform('QQ'), false);
+    assert.equal(isValidPlatform('1qq'), false);
+});
+
+test('配置校验能一次列出多个错误', () => {
+    const errors = collectErrors({
+        adapters: { mock: { type: 'mock' } },
+        accounts: [
+            { type: 'mock', accounts: [{ platform: 'QQ', user_id: '' }, { platform: 'qq' }] },
+            { name: 'a', type: 'mock', accounts: [{ platform: 'mock', user_id: '1' }] },
+            { name: 'a', type: 'mock', accounts: [] },
+            { type: 'nope', accounts: [] },
+        ],
+        plugin: { plugins: { '': { enabled: 'yes' } } },
+    });
+
+    assert.ok(
+        errors.some((error) => error.includes('不应包含 type 字段')),
+        '默认配置不允许写实例字段'
+    );
+    assert.ok(
+        errors.some((error) => error.includes('platform')),
+        'platform 必填且要合法'
+    );
+    assert.ok(
+        errors.some((error) => error.includes('user_id')),
+        'user_id 必填'
+    );
+    assert.ok(
+        errors.some((error) => error.includes('name 重复')),
+        '实例名唯一'
+    );
+    assert.ok(
+        errors.some((error) => error.includes('缺少默认配置')),
+        '类型必须有默认配置'
+    );
+    assert.ok(
+        errors.some((error) => error.includes('enabled')),
+        '插件策略校验'
+    );
+});
+
+test('配置校验通过后 normalize 出默认值，并把实例展开成账号', () => {
+    const config = normalize({
+        adapters: { mock: { console: false } },
+        accounts: [{ type: 'mock', accounts: [{ platform: 'mock', user_id: '1' }] }],
+    });
+    assert.equal(config.kernel.logLevel, 'info');
+    assert.equal(config.kernel.actionTimeout, 30000);
+    assert.equal(config.paths, undefined, '路径不进配置对象');
+    assert.deepEqual(config.plugin.dirs, [PLUGINS_DIR], '插件目录固定，不可配置');
+    assert.deepEqual(config.plugin.defaults, { enabled: true }, '默认全开启');
+    assert.equal(config.admin, undefined, '管理面板已移除');
+    assert.equal(config.market, undefined, '插件市场已移除');
+
+    assert.equal(config.instances.mock.type, 'mock', '实例配置带上类型');
+    assert.equal(config.instances.mock.console, false, '实例继承类型默认值');
+    assert.deepEqual(
+        config.accounts.map((account) => account.id),
+        ['mock-1'],
+        '账号 ID 按 平台-身份 生成'
+    );
+    assert.equal(config.accounts[0].adapterId, 'mock', 'adapterId 指向实例名');
+});
+
+test('省略 accounts 表示自动发现该实例的全部账号', () => {
+    const errors = collectErrors({
+        adapters: { mock: {} },
+        accounts: [
+            { type: 'mock', accounts: [] },
+            { type: 'mock', name: 'b' },
+        ],
+    });
+    assert.deepEqual(errors, [], '省略或为空都不算配置错误');
+
+    const config = normalize({
+        adapters: { mock: {} },
+        accounts: [{ type: 'mock' }],
+    });
+    assert.deepEqual(config.accounts, [], '没有声明账号时账号表为空，等适配器发现');
+    assert.equal(config.instances.mock.name, 'mock', '实例本身仍然创建');
+});
+
+test('实例级 owner 作为账号默认主人，账号写了则覆盖', () => {
+    const config = normalize({
+        adapters: { mock: {} },
+        accounts: [
+            {
+                type: 'mock',
+                owner: ['10001'],
+                accounts: [
+                    { platform: 'mock', user_id: '1' },
+                    { platform: 'mock', user_id: '2', owner: ['20002'] },
+                    { platform: 'mock', user_id: '3', owner: [] },
+                ],
+            },
+        ],
+    });
+
+    assert.deepEqual(config.accounts[0].owner, ['10001'], '没写 owner 时继承实例级');
+    assert.deepEqual(config.accounts[1].owner, ['20002'], '账号自己的 owner 优先');
+    assert.deepEqual(config.accounts[2].owner, [], '显式写空数组表示这个号没有主人');
+    assert.deepEqual(config.instances.mock.owner, ['10001'], '实例配置本身也保留 owner');
+});
+
+test('实例级 owner 写法非法时被拒绝', () => {
+    const errors = collectErrors({
+        adapters: { mock: {} },
+        accounts: [{ type: 'mock', owner: '10001', accounts: [{ platform: 'mock', user_id: '1' }] }],
+    });
+    assert.ok(errors.some((error) => error.includes('accounts[0].owner 必须是数组')));
+});
+
+test('账号 self 重复会被拒绝', () => {
+    const errors = collectErrors({
+        adapters: { mock: {} },
+        accounts: [
+            { type: 'mock', accounts: [{ platform: 'qq', user_id: '1' }] },
+            { name: 'other', type: 'mock', accounts: [{ platform: 'qq', user_id: '1' }] },
+        ],
+    });
+    assert.ok(errors.some((error) => error.includes('self 重复')));
+});
+
+// ── 模块化加载 ──────────────────────────────────────────────
+
+test('每个模块一个文件，用户层按模块覆盖，对象深合并', async () => {
+    const { defaults, user } = await fakeProject('cfg-basic-');
+
+    await write(
+        defaults,
+        'kernel.yaml',
+        ['log_level: info', 'action_timeout: 30000', 'dedupe:', '    ttl: 300', '    max: 10000', ''].join('\n')
+    );
+    // 用户只改一个字段
+    await write(user, 'kernel.yaml', 'log_level: debug\n');
+
+    await write(
+        defaults,
+        'accounts.yaml',
+        ['- type: mock', '  accounts:', '      - platform: mock', "        user_id: '1'", ''].join('\n')
+    );
+    await write(defaults, 'adapters/mock.yaml', 'console: false\n');
+
+    const config = await loadFrom(defaults, user);
+
+    assert.equal(config.kernel.logLevel, 'debug', '用户层覆盖');
+    assert.equal(config.kernel.actionTimeout, 30000, '未覆盖的字段保留默认值');
+    assert.equal(config.kernel.dedupe.ttl, 300, '嵌套对象深合并');
+    assert.equal(config.accounts.length, 1);
+
+    assert.equal(config.sources.modules.kernel.user, path.join(user, 'kernel.yaml'));
+    assert.equal(config.sources.modules.accounts.user, null);
+    assert.deepEqual(config.sources.userFiles, [path.join(user, 'kernel.yaml')]);
+});
+
+test('列表模块整体替换，不做逐项合并', async () => {
+    const { defaults, user } = await fakeProject('cfg-arr-');
+
+    await write(
+        defaults,
+        'accounts.yaml',
+        [
+            '- type: mock',
+            '  accounts:',
+            '      - platform: mock',
+            "        user_id: '1'",
+            '- name: b',
+            '  type: mock',
+            '  accounts:',
+            '      - platform: mock',
+            "        user_id: '2'",
+            '',
+        ].join('\n')
+    );
+    await write(
+        user,
+        'accounts.yaml',
+        ['- type: mock', '  accounts:', '      - platform: mock', "        user_id: '3'", ''].join('\n')
+    );
+    await write(defaults, 'adapters/mock.yaml', 'console: false\n');
+
+    const config = await loadFrom(defaults, user);
+    assert.deepEqual(
+        config.accounts.map((item) => item.id),
+        ['mock-3'],
+        '实例清单由用户层整份接管，注释即停用'
+    );
+});
+
+test('适配器默认值按类型名合并，实例继承后可逐字段覆盖', async () => {
+    const { defaults, user } = await fakeProject('cfg-frag-');
+
+    await write(defaults, 'adapters/mock.yaml', 'console: true\nextra: keep\n');
+    await write(user, 'adapters/mock.yaml', 'console: false\n');
+    await write(
+        user,
+        'accounts.yaml',
+        ['- type: mock', '  demo: true', '  accounts:', '      - platform: mock', "        user_id: '1'", ''].join('\n')
+    );
+
+    const config = await loadFrom(defaults, user);
+
+    assert.deepEqual(config.instances.mock, {
+        console: false, // 用户层覆盖的类型默认值
+        extra: 'keep', // 未被覆盖的默认值保留
+        demo: true, // 实例自己写的字段
+        type: 'mock',
+        name: 'mock',
+        platform: 'mock', // 单账号实例从账号推导
+    });
+});
+
+test('同一类型可开多个实例，用 name 区分', async () => {
+    const { defaults, user } = await fakeProject('cfg-multi-');
+
+    await write(defaults, 'adapters/mock.yaml', 'console: false\n');
+    await write(
+        user,
+        'accounts.yaml',
+        [
+            '- name: one',
+            '  type: mock',
+            '  accounts:',
+            '      - platform: mock',
+            "        user_id: '1'",
+            '- name: two',
+            '  type: mock',
+            '  accounts:',
+            '      - platform: mock',
+            "        user_id: '2'",
+            '',
+        ].join('\n')
+    );
+
+    const config = await loadFrom(defaults, user);
+
+    assert.deepEqual(Object.keys(config.instances).sort(), ['one', 'two']);
+    assert.deepEqual(
+        config.accounts.map((item) => item.adapterId),
+        ['one', 'two'],
+        '账号各挂到自己的实例上'
+    );
+});
+
+test('plugin.yaml 里写 deny 会被拒绝', async () => {
+    const { defaults, user } = await fakeProject('cfg-plugin-');
+
+    await write(defaults, 'plugin.yaml', 'defaults:\n  enabled: true\n');
+    await write(user, 'plugin.yaml', 'plugins:\n  example:\n    deny: [message.send.private]\n');
+
+    await assert.rejects(() => loadFrom(defaults, user), /deny 不是有效字段/);
+});
+
+test('媒体缓存配置取自 kernel.yaml 的 cache 段', async () => {
+    const { defaults, user } = await fakeProject('cfg-cache-');
+
+    await write(defaults, 'adapters/mock.yaml', 'console: false\n');
+    await write(defaults, 'kernel.yaml', 'cache:\n  max_mb: 256\n');
+    await write(user, 'kernel.yaml', 'cache:\n  max_mb: 128\n  max_file_mb: 8\n');
+
+    const config = await loadFrom(defaults, user);
+    assert.deepEqual(Object.keys(config.adapters), ['mock']);
+    assert.deepEqual(
+        config.kernel.cache,
+        { enabled: true, maxMb: 128, maxFileMb: 8, timeout: 15_000 },
+        '用户层覆盖默认层，未写的字段沿用默认值'
+    );
+});
+
+test('默认配置里写实例字段会被拒绝，并回退到默认配置', async () => {
+    const { defaults, user } = await fakeProject('cfg-bad-');
+    await write(defaults, 'adapters/mock.yaml', 'console: false\n');
+    await write(user, 'adapters/mock.yaml', 'type: mock\n');
+
+    const instance = await loadWithFallback(defaults, user);
+    assert.ok(
+        instance.warnings.some((line) => line.includes('不应包含 type 字段')),
+        `应记下降级原因，实际：${instance.warnings.join(' | ')}`
+    );
+    assert.deepEqual(instance.value.sources.userFiles, [], '出错的用户层文件不生效');
+
+    // plugin.plugins 的键不允许占用 config/ 下的保留目录名
+    const second = await fakeProject('cfg-bad2-');
+    await write(second.user, 'plugin.yaml', 'plugins:\n  adapters:\n    enabled: false\n');
+    const other = await loadWithFallback(second.defaults, second.user);
+    assert.ok(other.warnings.some((line) => line.includes('保留名')));
+});
+
+test('模块文件根节点类型错误时回退到默认配置', async () => {
+    const { defaults, user } = await fakeProject('cfg-kind-');
+    await write(defaults, 'kernel.yaml', 'log_level: warn\n');
+    await write(user, 'kernel.yaml', '- just\n- a list\n');
+
+    const instance = await loadWithFallback(defaults, user);
+    assert.ok(instance.warnings.some((line) => line.includes('根节点必须是对象')));
+    assert.equal(instance.value.kernel.logLevel, 'warn', '回退后使用默认层');
+
+    const second = await fakeProject('cfg-kind2-');
+    await write(second.user, 'accounts.yaml', 'id: a\n');
+    const other = await loadWithFallback(second.defaults, second.user);
+    assert.ok(other.warnings.some((line) => line.includes('根节点必须是列表')));
+    assert.deepEqual(other.value.accounts, []);
+});
+
+test('未识别的模块文件会被记录，便于发现拼写错误', async () => {
+    const { defaults, user } = await fakeProject('cfg-unk-');
+    await write(user, 'kernal.yaml', 'log_level: debug\n');
+
+    const config = await loadFrom(defaults, user);
+    assert.deepEqual(config.sources.unknownModules, ['kernal']);
+});
+
+test('插件 ID 不能占用 config/ 下保留名', () => {
+    const errors = collectErrors({
+        adapters: { mock: {} },
+        accounts: [],
+        plugin: {
+            plugins: {
+                kernel: { enabled: false },
+                adapters: { enabled: false },
+                ok: { enabled: true },
+            },
+        },
+    });
+    assert.equal(errors.filter((error) => error.includes('保留名')).length, 2);
+});
+test('真实默认层可被加载，且不需要项目 config 目录', async () => {
+    // 默认层用真正的 `resources/config`；用户层用一个空目录，模拟「用户什么都没改」
+    const emptyUserDir = await tempDir('cfg-empty-');
+    const config = await loadFrom(DEFAULTS_DIR, emptyUserDir, {});
+
+    assert.equal(config.kernel.logLevel, 'info');
+    assert.ok(Object.hasOwn(config.instances, 'mock'), '默认启用 mock 实例');
+    assert.equal(Object.hasOwn(config.instances, 'onebot11'), false, '默认不连真实平台，OneBot v11 保持注释');
+    assert.ok(
+        config.accounts.some((account) => account.self.platform === 'mock'),
+        '默认账号来自默认实例的 accounts'
+    );
+    assert.deepEqual(config.plugin.plugins, {}, '默认不单独配置任何插件');
+});
+
+test('启动时递归补齐缺失配置，且不覆盖已有文件', async () => {
+    const root = await tempDir('cfg-copy-');
+    const defaults = path.join(root, 'resources', 'config');
+    const user = path.join(root, 'config');
+
+    await write(defaults, 'kernel.yaml', 'log_level: info\n');
+    await write(defaults, 'adapters/mock.yaml', 'console: false\n');
+    await write(user, 'kernel.yaml', 'log_level: debug\n');
+
+    await copyMissingConfigFiles(defaults, user);
+
+    assert.equal(await readFile(path.join(user, 'kernel.yaml'), 'utf8'), 'log_level: debug\n');
+    assert.equal(await readFile(path.join(user, 'adapters', 'mock.yaml'), 'utf8'), 'console: false\n');
+});

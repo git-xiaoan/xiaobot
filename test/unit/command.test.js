@@ -1,0 +1,278 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { EventBus } from '../../src/event/bus.js';
+import { CommandRegistry } from '../../src/command/registry.js';
+import { registerKernelCommands } from '../../src/command/kernel.js';
+import { AccountManager } from '../../src/core/account/manager.js';
+import { collectErrors, normalize } from '../../src/core/config/schema.js';
+
+/** 一条合法的私聊消息事件 */
+let seq = 0;
+function messageEvent(text, { userId = '20001', platform = 'mock', selfId = '10000', id } = {}) {
+    seq += 1;
+    const eventId = id ?? `e${seq}`;
+    return {
+        id: eventId,
+        time: 1700000000,
+        type: 'message',
+        detail_type: 'private',
+        sub_type: '',
+        self: { platform, user_id: selfId },
+        message_id: `m-${eventId}`,
+        message: [{ type: 'text', data: { text } }],
+        user_id: userId,
+    };
+}
+
+/**
+ * 假 App：只提供指令用到的部分
+ *
+ * 账号用真实的 `Account`（而不是裸对象），这样“主人按账号独立”能被真正验证。
+ */
+function fakeApp({ plugins = {}, sent = [], accounts } = {}) {
+    const manager = new AccountManager();
+    for (const descriptor of accounts ?? [
+        { id: 'mock-bot', self: { platform: 'mock', user_id: '10000' }, adapterId: 'mock', owner: ['20001'] },
+    ]) {
+        manager.register(descriptor);
+    }
+
+    return {
+        accounts: manager,
+        dispatcher: {
+            call: async ({ params }) => {
+                sent.push(params);
+                return { status: 'ok', retcode: 0, data: {} };
+            },
+        },
+        plugins,
+        sent,
+    };
+}
+
+/** 记录调用并返回可序列化状态的假 PluginManager */
+function fakePlugins(records) {
+    const make = (id, state, generation = 1) => ({
+        id,
+        state,
+        generation,
+        error: null,
+        manifest: {
+            id,
+            name: id,
+            titles: ['示例'],
+            version: '1.0.0',
+            description: '测试用',
+            dir: `/tmp/${id}`,
+        },
+    });
+
+    const instances = new Map([
+        ['example', make('example', 'active')],
+        ['other', make('other', 'disabled')],
+    ]);
+
+    return {
+        list: () => [...instances.values()].map((item) => ({ ...item.manifest, ...item })),
+        get: (id) => instances.get(id) ?? null,
+        enable: async (id) => {
+            records.push(`enable:${id}`);
+            if (!instances.has(id)) throw new Error(`未知的插件: ${id}`);
+            return make(id, 'active', 2);
+        },
+        disable: async (id) => {
+            records.push(`disable:${id}`);
+            if (!instances.has(id)) throw new Error(`未知的插件: ${id}`);
+            return make(id, 'disabled', 2);
+        },
+        reload: async (id) => {
+            records.push(`reload:${id}`);
+            if (!instances.has(id)) throw new Error(`未知的插件: ${id}`);
+            return make(id, 'active', 3);
+        },
+    };
+}
+
+/** 挂好指令的总线 + 收集回复 */
+async function setup({ accounts } = {}) {
+    const bus = new EventBus({ dedupe: { ttl: 0, max: 10 } });
+    const sent = [];
+    const records = [];
+    const app = fakeApp({ plugins: fakePlugins(records), sent, accounts });
+
+    const registry = new CommandRegistry();
+    registerKernelCommands(registry, () => app);
+    registry.mount(bus, { getApp: () => app });
+
+    const replies = [];
+    bus.subscribe({
+        owner: 'capture',
+        matcher: (event) => event.type === 'message',
+        handler: async (event, meta, ctx) => {
+            replies.push({ text: '', stopped: ctx.stopped });
+        },
+    });
+
+    /** 发一条消息，等分发完成 */
+    const say = async (text, options) => {
+        replies.length = 0;
+        sent.length = 0;
+        await bus.publish(messageEvent(text, options));
+        return { replies: [...replies], sent, records };
+    };
+
+    return { bus, registry, app, say, sent, records };
+}
+
+test('指令解析：只认斜线开头的英文名', () => {
+    assert.deepEqual(CommandRegistry.parse('/plugin restart test'), {
+        name: 'plugin',
+        args: ['restart', 'test'],
+    });
+    assert.deepEqual(CommandRegistry.parse('  /plugin   list  '), { name: 'plugin', args: ['list'] });
+    assert.deepEqual(CommandRegistry.parse('/PLUGIN list'), { name: 'plugin', args: ['list'] });
+
+    assert.equal(CommandRegistry.parse('plugin list'), null, '没有斜线不是内核指令');
+    assert.equal(CommandRegistry.parse('/插件 list'), null, '只支持英文指令名');
+    assert.equal(CommandRegistry.parse('/'), null);
+    assert.equal(CommandRegistry.parse('/9plugin'), null);
+});
+
+test('同一适配器的两个机器人账号各自认自己的主人', async () => {
+    // QQ 适配器上挂 A、B 两个机器人账号，主人完全独立
+    const { say, sent } = await setup({
+        accounts: [
+            { id: 'qq-a', self: { platform: 'qq', user_id: '111' }, adapterId: 'onebot11', owner: ['10001'] },
+            { id: 'qq-b', self: { platform: 'qq', user_id: '222' }, adapterId: 'onebot11', owner: ['10002'] },
+        ],
+    });
+
+    // 10001 是 A 的主人，对 A 可用
+    const a = await say('/plugin list', { userId: '10001', platform: 'qq', selfId: '111' });
+    assert.match(textOf(a.sent[0]), /插件/);
+
+    // 10001 不是 B 的主人，对 B 被拒
+    const b = await say('/plugin list', { userId: '10001', platform: 'qq', selfId: '222' });
+    assert.match(textOf(b.sent[0]), /无权限/);
+    assert.ok(sent.some((item) => item.user_id === '10001'));
+
+    // 反过来也一样
+    const c = await say('/plugin list', { userId: '10002', platform: 'qq', selfId: '111' });
+    assert.match(textOf(c.sent[0]), /无权限/);
+});
+
+/** 取回复文本：reply 允许直接传字符串 */
+function textOf(entry) {
+    const message = entry?.message;
+    if (typeof message === 'string') return message;
+    if (Array.isArray(message)) return message.map((segment) => segment.data?.text ?? '').join('');
+    return '';
+}
+
+test('非主人账号被拒绝，且消息不会流到插件', async () => {
+    const { say, sent } = await setup();
+
+    const { replies } = await say('/plugin list', { userId: '20002' });
+    assert.equal(replies.length, 0, '命中内核指令后应拦住后续订阅者');
+    assert.match(textOf(sent[0]), /无权限/);
+});
+
+test('/plugin 非指令文本不影响插件', async () => {
+    const { say } = await setup();
+    const { replies } = await say('/echo hi');
+    assert.equal(replies.length, 1, '未注册的指令名必须放行给插件');
+});
+
+test('/plugin list 输出插件清单', async () => {
+    const { say, sent } = await setup();
+    await say('/plugin list');
+
+    const text = textOf(sent[0]);
+    assert.match(text, /插件 2 个/);
+    assert.match(text, /example/);
+    assert.match(text, /\[active\]/);
+});
+
+test('/plugin restart 走 reload', async () => {
+    const { say, records } = await setup();
+
+    const first = await say('/plugin restart example');
+    assert.deepEqual(records, ['reload:example']);
+    assert.match(textOf(first.sent[0]), /example -> active/);
+
+    await say('/plugin enable other');
+    await say('/plugin disable other');
+    assert.deepEqual(records, ['reload:example', 'enable:other', 'disable:other']);
+});
+
+test('/plugin 缺 ID 时提示用法', async () => {
+    const { say, sent, records } = await setup();
+    await say('/plugin restart');
+    assert.deepEqual(records, []);
+    assert.match(textOf(sent[0]), /用法/);
+});
+
+test('/plugin 未知子命令返回帮助', async () => {
+    const { say, sent } = await setup();
+    await say('/plugin whatever');
+    const text = textOf(sent[0]);
+    assert.match(text, /内核指令/);
+    assert.match(text, /\/plugin restart/);
+});
+
+test('/plugin info 输出单个插件详情', async () => {
+    const { say, sent } = await setup();
+    await say('/plugin info example');
+    const text = textOf(sent[0]);
+    assert.match(text, /example  v1\.0\.0  \[active\]/);
+    assert.match(text, /标识 示例/);
+});
+
+test('未知插件报错被回给发起者', async () => {
+    const { say, sent } = await setup();
+    await say('/plugin restart missing');
+    assert.match(textOf(sent[0]), /执行失败：/);
+});
+
+test('owner 跟着账号走：归一化去空去重，非法写法被拒绝', () => {
+    const config = normalize({
+        adapters: { mock: {} },
+        accounts: [
+            {
+                type: 'mock',
+                accounts: [
+                    {
+                        platform: 'qq',
+                        user_id: '1',
+                        owner: ['10001', ' 10002 ', '', null, '10001'],
+                    },
+                ],
+            },
+        ],
+    });
+    assert.deepEqual(config.accounts[0].owner, ['10001', '10002'], '去空去重保序');
+    assert.equal(config.kernel.owner, undefined, 'kernel 不再有 owner');
+
+    const errors = collectErrors({
+        adapters: { mock: {} },
+        accounts: [{ type: 'mock', accounts: [{ platform: 'qq', user_id: '1', owner: '10001' }] }],
+    });
+    assert.ok(errors.some((error) => error.includes('owner 必须是数组')));
+
+    const bad = collectErrors({
+        adapters: { mock: {} },
+        accounts: [
+            {
+                type: 'mock',
+                accounts: [{ platform: 'qq', user_id: '1', owner: ['qq:10001', '  '] }],
+            },
+        ],
+    });
+    assert.equal(bad.filter((error) => error.includes('owner')).length, 2, '不写平台前缀，空值也拒绝');
+
+    const empty = normalize({
+        adapters: { mock: {} },
+        accounts: [{ type: 'mock', accounts: [{ platform: 'qq', user_id: '1' }] }],
+    });
+    assert.deepEqual(empty.accounts[0].owner, [], '不配置时为空');
+});

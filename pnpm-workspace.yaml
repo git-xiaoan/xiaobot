@@ -1,0 +1,8 @@
+packages:
+  - 'plugins/**'
+
+strictDepBuilds: false
+allowBuilds:
+  log4js: true
+onlyBuiltDependencies:
+  - log4js

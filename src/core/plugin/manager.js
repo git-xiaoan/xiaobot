@@ -1,0 +1,611 @@
+import { mkdirSync } from 'node:fs';
+import { messageOf } from '../../shared/util.js';
+import path from 'node:path';
+import { CONFIG_DIR } from '../../shared/paths.js';
+import { PluginError } from '../../shared/errors.js';
+import { discoverPlugins, readManifest, resolveDependencies } from './manifest.js';
+import { PluginHost } from './host.js';
+import { PluginInstance, PluginState } from './instance.js';
+import { PluginPolicy } from './policy.js';
+import { ServiceBroker } from './broker.js';
+import { logger } from '../../shared/logger/logger.js';
+
+let generationSeq = 0;
+
+/** 失败后自动重启的退避参数 */
+const DEFAULT_RETRY = { attempts: 3, baseDelayMs: 1000, maxDelayMs: 30_000 };
+
+/**
+ * 插件管理器
+ *
+ * 负责发现、依赖解析、加载、启停、蓝绿重载与资源释放。
+ * 每个插件跑在自己的 worker 线程里，`terminate()` 就是真正的卸载。
+ *
+ * 本文件只管编排：启用策略在 `PluginPolicy`，跨插件服务在 `ServiceBroker`，
+ * 线程与协议在 `PluginHost`。
+ */
+export class PluginManager {
+    /** @type {Map<string, PluginInstance>} */
+    #instances = new Map();
+    /** @type {PluginPolicy} */
+    #policy;
+    /** @type {ServiceBroker} */
+    #broker;
+    /** 是否已经扫过磁盘（只有首次扫盘才逐行报「已加载」） */
+    #scanned = false;
+    #disposed = false;
+    /** @type {typeof DEFAULT_RETRY} */
+    #retryOptions = DEFAULT_RETRY;
+
+    constructor(options) {
+        this.dirs = options.dirs ?? [];
+        this.eventBus = options.eventBus;
+        this.dispatcher = options.dispatcher;
+        this.accounts = options.accounts;
+        this.#policy = new PluginPolicy(options.policy ?? {});
+        if (options.retry) this.#retryOptions = { ...DEFAULT_RETRY, ...options.retry };
+        this.#broker = new ServiceBroker((name, method, args) => this.#callService(name, method, args));
+    }
+
+    // ── 管理策略 ──────────────────────────────────────
+
+    /** 某插件是否允许启动 */
+    enabledOf(id) {
+        return this.#policy.enabledOf(id);
+    }
+
+    /**
+     * 插件数据目录：`config/<id>/`
+     *
+     * 父目录是硬编码常量（`CONFIG_DIR`）。
+     */
+    dataDirOf(id) {
+        return path.join(CONFIG_DIR, id);
+    }
+
+    // ── 宿主与跨插件服务 ──────────────────────────────
+
+    /**
+     * 创建插件宿主
+     *
+     * 每个插件独占一个 worker 线程。
+     * @param {any} instance
+     */
+    async #createHost(instance) {
+        const pluginId = instance.id;
+        const configDir = this.dataDirOf(pluginId);
+
+        // 数据目录必须先存在：插件 onLoad 里可直接读写
+        mkdirSync(configDir, { recursive: true });
+
+        return new PluginHost({
+            pluginId,
+            manifest: instance.manifest,
+            eventBus: this.eventBus,
+            dispatcher: this.dispatcher,
+            accounts: this.accounts,
+            services: this.#broker,
+            // 线程非预期退出（包括插件自己调 process.exit(0)）都算崩溃
+            onCrash: (error) => void this.#onFailure(instance, error),
+        });
+    }
+
+    /**
+     * 路由一次跨插件服务调用
+     *
+     * 服务提供方不可用时给出明确错误。
+     *
+     * 暂停只关事件入口（宿主不再投递事件、定时器停摆），线程与内存状态仍在，
+     * 因此暂停中的插件照常对外提供服务。
+     *
+     * @param {string} name
+     * @param {string} method
+     * @param {any[]} args
+     */
+    async #callService(name, method, args) {
+        const record = this.#broker.resolve(name);
+        if (!record) throw new PluginError(`服务未注册: ${name}`);
+        if (!record.methods.includes(method)) {
+            throw new PluginError(`服务 ${name} 未提供方法 ${method}`);
+        }
+        const provider = this.#instances.get(record.pluginId);
+        const available =
+            provider?.host &&
+            (provider.state === PluginState.ACTIVE || provider.state === PluginState.PAUSED);
+        if (!available) {
+            throw new PluginError(`服务 ${name} 的提供方 ${record.pluginId} 当前不可用`);
+        }
+        return provider.host.invokeService(name, method, args);
+    }
+
+    /**
+     * 把「从插件代码里读出来的声明」搬到新清单上
+     *
+     * 磁盘清单（package.json）只提供标识信息；依赖声明与子类标识
+     * 来自插件代码，需显式继承。插件名不继承。
+     *
+     * @param {any} previous 旧清单
+     * @param {any} next 刚从磁盘读到的新清单
+     */
+    #preserveDeclarations(previous, next) {
+        if (!previous) return;
+        for (const field of ['provides', 'inject', 'injectOptional']) {
+            const value = previous[field];
+            if (Array.isArray(value) && value.length) next[field] = [...value];
+        }
+        // 子类标识与描述来自代码
+        if (previous.title) next.title = previous.title;
+        if (previous.titles?.length) next.titles = [...previous.titles];
+        if (!next.description && previous.description) next.description = previous.description;
+    }
+
+    /**
+     * 已发现插件清单
+     *
+     * 只返回可安全外发的字段，不包含磁盘路径。
+     */
+    list() {
+        return [...this.#instances.values()]
+            .map((instance) => ({
+                id: instance.id,
+                name: instance.manifest.name,
+                title: instance.manifest.title ?? '',
+                titles: instance.manifest.titles ?? [],
+                version: instance.manifest.version,
+                description: instance.manifest.description,
+                author: instance.manifest.author,
+                state: instance.state,
+                running: instance.state === PluginState.ACTIVE || instance.state === PluginState.STARTED,
+                paused: instance.state === PluginState.PAUSED,
+                generation: instance.generation,
+                retries: instance.retries,
+                provides: instance.manifest.provides ?? [],
+                inject: instance.manifest.inject ?? [],
+                error: instance.error,
+            }))
+            .sort((a, b) => a.id.localeCompare(b.id));
+    }
+
+    get(id) {
+        return this.#instances.get(id) ?? null;
+    }
+
+    /** 扫描目录、加载声明并解析依赖 */
+    async discover() {
+        // 首次扫盘属于启动流程，逐行报「已加载」；之后只留 debug
+        const first = !this.#scanned;
+        this.#scanned = true;
+
+        const manifests = await discoverPlugins(this.dirs);
+
+        for (const manifest of manifests) {
+            const existing = this.#instances.get(manifest.id);
+            if (existing) {
+                // 只刷新清单信息，保留运行中的实例与代次；依赖声明来自代码，需保留
+                this.#preserveDeclarations(existing.manifest, manifest);
+                existing.manifest = manifest;
+                // 宿主持有的是构造时那份清单，这里同步
+                existing.host?.refresh(manifest);
+                continue;
+            }
+            const instance = new PluginInstance({
+                manifest,
+                generation: 0,
+            });
+            this.#instances.set(manifest.id, instance);
+        }
+
+        // 依赖声明写在插件代码里，必须先加载模块才能知道 provides / inject
+        await this.#preload();
+        const current = [...this.#instances.values()].map((instance) => instance.manifest);
+        const { missing, cycles } = resolveDependencies(current);
+
+        if (cycles.length) {
+            logger.warn(`插件依赖存在环: ${cycles.map((cycle) => cycle.join(' -> ')).join('; ')}`);
+        }
+        for (const item of missing) {
+            logger.warn(`插件 ${item.id} 依赖的服务未提供: ${item.needs.join(', ')}`);
+        }
+
+        // 目录中已消失的插件：卸载并移除
+        const present = new Set(manifests.map((manifest) => manifest.id));
+        for (const [id, instance] of [...this.#instances]) {
+            if (present.has(id)) continue;
+            this.#cancelRetry(instance);
+            // 走 #safeDispose：运行中的插件会先跑 onStop 再释放线程
+            await this.#safeDispose(instance);
+            instance.state = PluginState.UNLOADED;
+            this.#instances.delete(id);
+            logger.info(`${id} 目录已移除，已卸载`);
+        }
+
+        if (first) {
+            if (!manifests.length) {
+                logger.info('没有发现任何插件');
+            } else {
+                // 一个插件一行，只报 ID；完整标题走 debug
+                for (const manifest of manifests) {
+                    logger.info(`已加载插件 ${manifest.id}`);
+                    if (manifest.titles?.length) {
+                        logger.debug(`${manifest.id} 包含 ${manifest.titles.join(' / ')}`);
+                    }
+                }
+            }
+        } else if (manifests.length) {
+            logger.debug(`已加载 ${manifests.length} 个插件: ${manifests.map((m) => m.id).join(', ')}`);
+        }
+        return this.list();
+    }
+
+    /**
+     * 按配置启用所有未禁用的插件
+     *
+     * 严格按依赖拓扑序启动。`inject` 声明的服务无人提供时，
+     * 该插件标记 FAILED 并跳过，不阻断其它插件。
+     */
+    async startEnabled() {
+        await this.#preload();
+
+        const instances = [...this.#instances.values()];
+        const { order, missing, cycles } = resolveDependencies(instances.map((instance) => instance.manifest));
+
+        if (cycles.length) {
+            logger.error(`插件依赖存在环，启动顺序无法保证: ${cycles.map((cycle) => cycle.join(' -> ')).join('; ')}`);
+        }
+
+        /** @type {Map<string, string[]>} 插件 id → 无人提供的服务 */
+        const unroutable = new Map();
+        for (const item of missing) {
+            unroutable.set(item.id, [...(unroutable.get(item.id) ?? []), ...item.needs]);
+        }
+
+        // resolveDependencies 只覆盖有清单的插件，这里补齐兜底
+        const ordered = [...order];
+        const seen = new Set(ordered);
+        for (const instance of instances) {
+            if (seen.has(instance.id)) continue;
+            seen.add(instance.id);
+            ordered.push(instance.id);
+        }
+
+        const results = [];
+        for (const id of ordered) {
+            const instance = this.#instances.get(id);
+            if (!instance) continue;
+
+            // 已在运行的插件不参与本轮判定，避免重新扫描时无故下线
+            if (instance.state === PluginState.ACTIVE || instance.state === PluginState.PAUSED) continue;
+
+            if (!this.enabledOf(id)) {
+                instance.state = PluginState.DISABLED;
+                logger.debug(`${id} 已禁用，跳过`);
+                continue;
+            }
+
+            const missingServices = unroutable.get(id);
+            if (missingServices?.length) {
+                const detail = new PluginError(`缺少依赖服务: ${missingServices.join(', ')}`);
+                await this.#onFailure(instance, detail);
+                logger.error(`${id} 未启动，${detail.message}`);
+                continue;
+            }
+
+            try {
+                const started = await this.enable(id);
+                results.push(started);
+                logger.info(`${id} 已初始化完毕`);
+            } catch (error) {
+                // 单个插件启动失败不应拖垮整个机器人，其余插件继续
+                logger.error(`${id} 启动失败: ${messageOf(error)}`);
+            }
+        }
+
+        if (results.length) {
+            logger.debug(`本轮启动 ${results.length} 个: ${results.map((item) => item.id).join(', ')}`);
+        }
+        return results;
+    }
+
+    /**
+     * 预加载：只 import 模块、读取插件声明的 provides / inject
+     *
+     * 依赖排序必须发生在 setup 之前，而依赖声明在插件代码里，
+     * 所以先加载模块拿到声明，再按拓扑序 setup + start。
+     */
+    async #preload() {
+        for (const instance of this.#instances.values()) {
+            if (instance.host) continue;
+            if (instance.state !== PluginState.RESOLVED) continue;
+            if (!this.enabledOf(instance.id)) continue;
+
+            try {
+                await this.#preloadOne(instance);
+            } catch (error) {
+                await this.#onFailure(instance, error);
+                logger.error(`插件 ${instance.id} 预加载失败: ${instance.error}`);
+            }
+        }
+    }
+
+    /**
+     * 加载单个插件并回填代码里声明的信息
+     * @param {any} instance
+     */
+    async #preloadOne(instance) {
+        instance.host = await this.#createHost(instance);
+        try {
+            await instance.host.load();
+        } catch (error) {
+            await this.#safeDispose(instance);
+            throw error;
+        }
+
+        const declared = instance.host.declares?.() ?? {};
+        // 插件名（ID）与描述只来自 package.json，代码只提供子类标识
+        if (declared.titles?.length) instance.manifest.titles = declared.titles;
+        if (declared.title) instance.manifest.title = declared.title;
+        if (declared.dsc && !instance.manifest.description) instance.manifest.description = declared.dsc;
+        if (declared.provides?.length) instance.manifest.provides = declared.provides;
+        if (declared.inject?.length) instance.manifest.inject = declared.inject;
+        if (declared.injectOptional?.length) instance.manifest.injectOptional = declared.injectOptional;
+    }
+
+    /**
+     * 标记失败并按退避策略安排重启
+     *
+     * 重试用尽后停在 FAILED，等 `/plugin reload` 或重启进程。
+     * @param {any} instance
+     * @param {unknown} error
+     */
+    async #onFailure(instance, error) {
+        instance.state = PluginState.FAILED;
+        instance.error = messageOf(error);
+        await this.#safeDispose(instance);
+
+        if (this.#disposed || instance.exhausted) return;
+
+        const { attempts, baseDelayMs, maxDelayMs } = this.#retryOptions;
+        if (instance.retries >= attempts) {
+            instance.exhausted = true;
+            logger.error(`插件 ${instance.id} 重试 ${instance.retries} 次仍失败，停止自动重启`);
+            return;
+        }
+        if (instance.retryTimer) return;
+
+        instance.retries += 1;
+        const delay = Math.min(baseDelayMs * 2 ** (instance.retries - 1), maxDelayMs);
+        instance.retryTimer = setTimeout(() => {
+            instance.retryTimer = null;
+            void this.#retry(instance.id);
+        }, delay);
+        // 等待重试不应拖住进程退出
+        instance.retryTimer.unref?.();
+        logger.warn(`插件 ${instance.id} 将在 ${delay}ms 后重试（第 ${instance.retries} 次）`);
+    }
+
+    /** 一次退避重启：重新加载 → 启动 */
+    async #retry(id) {
+        const instance = this.#instances.get(id);
+        if (!instance || instance.state !== PluginState.FAILED) return;
+        if (!this.enabledOf(id)) return;
+
+        // 依赖服务在运行期才注册，重试前按真实注册状态复查一次
+        const lacking = (instance.manifest.inject ?? []).filter((name) => !this.#broker.resolve(name));
+        if (lacking.length) {
+            await this.#onFailure(instance, new PluginError(`缺少依赖服务: ${lacking.join(', ')}`));
+            return;
+        }
+
+        try {
+            if (!instance.host) await this.#preloadOne(instance);
+            await this.enable(id);
+            instance.retries = 0;
+            instance.error = null;
+            logger.info(`插件 ${id} 已恢复`);
+        } catch {
+            // enable() 内部已走 #onFailure，会继续排下一次
+        }
+    }
+
+    #cancelRetry(instance) {
+        if (!instance.retryTimer) return;
+        clearTimeout(instance.retryTimer);
+        instance.retryTimer = null;
+    }
+
+    /**
+     * 启用插件：`load`（已预加载则跳过）→ `setup` → `start`
+     *
+     * 预加载阶段已建好宿主的实例就地启动；
+     * 没宿主时（如停用后重新启用）才新建实例并递增代次。
+     * 已暂停的插件只恢复事件入口，不重建宿主。
+     * @param {string} id
+     */
+    async enable(id) {
+        const current = this.#instances.get(id);
+        if (!current) throw new PluginError(`未知的插件: ${id}`);
+        if (current.state === PluginState.ACTIVE) return current;
+        if (current.state === PluginState.PAUSED) return this.resume(id);
+
+        const target = current.host
+            ? current
+            : new PluginInstance({ manifest: current.manifest, generation: (generationSeq += 1) });
+
+        try {
+            await this.#boot(target);
+        } catch (error) {
+            await this.#onFailure(target, error);
+            logger.error(`插件 ${id} 启用失败: ${target.error}`);
+            throw new PluginError(`插件 ${id} 启用失败: ${target.error}`, { cause: error });
+        }
+
+        // 新建的实例才需要写回表；就地启动的那个本来就在表里
+        if (target !== current) this.#instances.set(target.id, target);
+        return target;
+    }
+
+    /** 加载 → setup → start（宿主已预加载时跳过 load） */
+    async #boot(instance, activate = true) {
+        if (!instance.host) {
+            instance.host = await this.#createHost(instance);
+            await instance.host.load();
+            instance.state = PluginState.LOADED;
+        }
+
+        await instance.host.setup();
+        instance.state = PluginState.STARTED;
+
+        // 蓝绿重载：新实例静音启动，等旧实例停完由 #swap 开闸
+        await instance.host.start(activate);
+        instance.state = PluginState.ACTIVE;
+        return instance;
+    }
+
+    /**
+     * 原子切换：旧实例完全停用后，再开新实例的事件入口
+     *
+     * 新实例由 `#boot(…, false)` 静音启动，不存在两个 worker 同时收事件的窗口。
+     */
+    async #swap(previous, next) {
+        this.#instances.set(next.id, next);
+
+        if (previous && previous !== next) {
+            this.#cancelRetry(previous);
+            await this.#safeDispose(previous); // 内部先 onStop 再 dispose
+            previous.state = PluginState.UNLOADED;
+        }
+        next.host?.setEnabled(true);
+    }
+
+    /**
+     * 释放宿主：先补 `onStop` 再 `dispose`
+     *
+     * `dispose` 只清本线程内的规则、定时器与浏览器，不跑 `onStop`，
+     * 因此只要 `onStart` 跑过（`host.started`），就必须先补一次 `onStop`。
+     * `stop()` 自身幂等。
+     */
+    async #safeDispose(instance) {
+        const host = instance.host;
+        instance.host = null;
+        if (!host) return;
+        try {
+            if (host.started) await host.stop();
+        } catch (error) {
+            logger.warn(`插件 ${instance.id} 停用失败: ${messageOf(error)}`);
+        }
+        try {
+            await host.dispose();
+        } catch (error) {
+            logger.warn(`插件 ${instance.id} 释放资源失败: ${messageOf(error)}`);
+        }
+    }
+
+    /** 停用插件：关闸 → `onStop` → 释放线程 */
+    async disable(id) {
+        const instance = this.#instances.get(id);
+        if (!instance) throw new PluginError(`未知的插件: ${id}`);
+
+        this.#cancelRetry(instance);
+        instance.state = PluginState.DRAINING;
+        instance.host?.setEnabled(false);
+        await this.#safeDispose(instance); // 内部会先 onStop 再 dispose
+
+        instance.state = PluginState.DISABLED;
+        // 人工停用会重置退避计数
+        instance.retries = 0;
+        instance.exhausted = false;
+        return instance;
+    }
+
+    /**
+     * 暂停：关闸并让插件清理自有资源（`onPause`），不释放线程
+     *
+     * 保留已加载的模块与内存状态。恢复用 `resume`，不重跑 `onLoad` / `onStart`。
+     * @param {string} id
+     */
+    pause(id) {
+        const instance = this.#instances.get(id);
+        if (!instance) throw new PluginError(`未知的插件: ${id}`);
+        if (instance.state !== PluginState.ACTIVE) return instance;
+
+        instance.host?.pause();
+        instance.state = PluginState.PAUSED;
+        return instance;
+    }
+
+    /**
+     * 恢复被暂停的插件
+     *
+     * 宿主先把 `onResume` 跑完、插件回报就绪后才开事件闸门；
+     * 开闸失败（线程不可用或超时）时仍标记为 active，但不会有事件进来。
+     */
+    async resume(id) {
+        const instance = this.#instances.get(id);
+        if (!instance) throw new PluginError(`未知的插件: ${id}`);
+        if (instance.state !== PluginState.PAUSED) return instance;
+
+        await instance.host?.resume();
+        instance.state = PluginState.ACTIVE;
+        return instance;
+    }
+
+    /**
+     * 蓝绿重载
+     * @param {string} id
+     */
+    async reload(id) {
+        const instance = this.#instances.get(id);
+        if (!instance) throw new PluginError(`未知的插件: ${id}`);
+
+        const fresh = await readManifest(instance.manifest.dir).catch(() => null);
+        if (fresh) {
+            // 同 discover：磁盘清单不含代码里声明的 provides / inject
+            this.#preserveDeclarations(instance.manifest, fresh);
+            instance.manifest = fresh;
+        }
+
+        // 配置里禁用的插件不因「重载」被启动
+        if (!this.enabledOf(id)) {
+            logger.debug(`${id} 在配置中已禁用，重载只刷新清单`);
+            return instance;
+        }
+
+        const next = new PluginInstance({
+            manifest: instance.manifest,
+            generation: (generationSeq += 1),
+        });
+
+        try {
+            await this.#boot(next, false); // 先不上报事件，等 #swap 切完再开
+        } catch (error) {
+            await this.#onFailure(next, error);
+            logger.error(`插件 ${id} 重载失败，保留旧实例: ${next.error}`);
+            throw new PluginError(`插件 ${id} 重载失败: ${next.error}`, { cause: error });
+        }
+
+        await this.#swap(instance, next);
+        return next;
+    }
+
+    /** 优雅关闭：逆序停止全部插件 */
+    async shutdown() {
+        if (this.#disposed) return;
+        this.#disposed = true;
+
+        // 不能只关 ACTIVE/STARTED：预加载阶段就已创建宿主（worker 线程是真资源）
+        const instances = [...this.#instances.values()].reverse();
+        for (const instance of instances) {
+            this.#cancelRetry(instance);
+            const running =
+                instance.state === PluginState.ACTIVE ||
+                instance.state === PluginState.STARTED ||
+                instance.state === PluginState.PAUSED;
+            try {
+                if (running) await this.disable(instance.id);
+                else if (instance.host) await this.#safeDispose(instance);
+            } catch (error) {
+                logger.warn(`关闭插件 ${instance.id} 失败: ${messageOf(error)}`);
+            }
+        }
+    }
+}

@@ -1,0 +1,90 @@
+# 账号与适配器实例
+#
+# 这是默认配置，随框架代码走，不要直接改。
+# 需要增删实例或账号时，把本文件拷贝到项目 config/accounts.yaml，再改拷贝的那份。
+#
+# 每一项 = 一个适配器实例：
+#   type      用哪个适配器（必填）。该类型的启动参数默认值见
+#             resources/config/adapters/<type>.yaml，也能在 config/adapters/ 里覆盖
+#   name      实例名。同一类型只开一个时可以省略，默认等于 type；
+#             同一类型多开时必须给每段起不同的名字
+#   ...       连接参数（url / token / transport 等）。写在这里的字段覆盖类型默认值，
+#             适配器代码里读到的就是「类型默认值 ⊕ 本实例写的字段」
+#   owner     实例级主人名单（可选）。该实例下的所有账号默认都用它当主人，
+#             包括自动发现的账号；账号自己写了 owner 则优先用账号的。
+#   accounts  这个实例承载的账号列表，每一项的 platform 与 user_id 必填。
+#             **省略这一项 = 自动发现该实例上的所有账号**（连上后由适配器上报）；
+#             一旦声明，就只使用声明的这些账号 —— 发现结果只用来校验它们是否存在，
+#             对不上会告警，但不阻止连接。
+#
+# 开关方式：注释掉整段 = 不启动。没有 enabled 开关。
+
+# mock：不需要任何平台凭据，终端里就能和插件对话（开发用）
+- type: mock
+  demo: true
+  owner:
+      - '20001'
+  accounts:
+      - platform: mock
+        user_id: '10000'
+
+# OneBot v11（NapCat / go-cqhttp 等）
+# - type: onebot11
+#   url: ws://127.0.0.1:3001
+#   access_token: ''
+#   owner:
+#       - '10001'
+#   accounts:
+#       - platform: qq
+#         user_id: '123456789'
+
+# ── 以下为其它协议的写法参考，需要时取消注释 ──────────────────
+
+# OneBot v12（Lagrange 等）：实现端主动连进来，一个实例可挂多个账号
+# - type: onebot12
+#   transport: ws-server
+#   host: 0.0.0.0
+#   port: 6700
+#   access_token: ''
+#   owner: ['10001']          # 三个号共用同一个主人
+#   accounts:
+#       - platform: qq
+#         user_id: '111'
+#       - platform: qq
+#         user_id: '222'
+#       - platform: qq
+#         user_id: '333'
+#         owner: []          # 这个号明确不设主人（覆盖实例级）
+
+# OneBot v11 的第二个实例：同一类型多开，用 name 区分
+# （一个 NapCat 进程 = 一个 QQ 登录态，所以第二个号要另开一个 NapCat）
+# - name: napcat2
+#   type: onebot11
+#   url: ws://127.0.0.1:3002
+#   access_token: ''
+#   accounts:
+#       - platform: qq
+#         user_id: '987654321'
+
+# Telegram（一个 Bot Token 一个身份，不能挂多个账号）
+# - type: telegram
+#   token: ''
+#   transport: polling
+#   accounts:
+#       - platform: telegram
+#         user_id: '987654321'
+
+# Discord
+# - type: discord
+#   token: ''
+#   accounts:
+#       - platform: discord
+#         user_id: '123456789012345678'
+
+# QQ 频道（QQ 开放平台机器人）
+# - type: qqguild
+#   app_id: ''
+#   secret: ''
+#   accounts:
+#       - platform: qqguild
+#         user_id: '1234567890'

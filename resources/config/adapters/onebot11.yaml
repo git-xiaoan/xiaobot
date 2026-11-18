@@ -1,0 +1,44 @@
+# 适配器类型：onebot11
+#
+# 文件名即适配器类型。这里写「这一类适配器怎么启动」的默认值：该类型下所有实例都继承
+# 这些字段，与开几个实例、实例连哪里无关。实例与账号写在 accounts.yaml。
+#
+# 需要改某一项时，把本文件拷贝到 config/adapters/onebot11.yaml 再改（同名逐字段合并）。
+# 这里不允许出现 type / name / accounts / enabled —— 它们属于实例。
+#
+# 对接 OneBot v11 实现（NapCat / go-cqhttp 等）。
+
+# 通信方式：ws-client | http
+transport: ws-client
+
+# ws-client 的重连策略
+reconnect:
+    enabled: true
+    interval: 3000
+
+# transport=http 时的请求超时（毫秒）
+timeout: 30000
+
+# 额外放行的动作，会原样透传给实现端。
+#
+# 下面这些是 OneBot v11 标准动作里没有对应 v12 语义的部分（消息历史、群公告、
+# 群管理、账号资料……），插件若要使用，必须以 `qq.` 前缀声明：适配器只负责
+# 去掉前缀转发，因此名字必须与实现端支持的动作名一致。
+actions:
+    - qq.get_msg
+    - qq.get_forward_msg
+    - qq.get_group_msg_history
+    - qq.get_group_notice
+    - qq._send_group_notice
+    - qq.set_group_card
+    - qq.set_group_special_title
+    - qq.set_group_ban
+    - qq.set_group_whole_ban
+    - qq.set_group_kick
+    - qq.group_poke
+    - qq.set_group_portrait
+    - qq.get_group_file_url
+    - qq.get_private_file_url
+    - qq.set_qq_profile
+    - qq.set_self_longnick
+    - qq.set_qq_avatar

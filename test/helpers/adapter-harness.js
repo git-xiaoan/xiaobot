@@ -58,11 +58,6 @@ export async function waitFor(predicate, options = {}) {
     throw new Error(options.message ?? `等待条件超时（${timeout}ms）`);
 }
 
-/** 等待一段时间 */
-export function delay(ms) {
-    return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
 /**
  * 提取响应的 retcode（兼容「返回失败响应」与「抛 AdapterError」两种风格）
  * @param {() => Promise<any>} fn

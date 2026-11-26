@@ -110,8 +110,7 @@ export class PluginManager {
         }
         const provider = this.#instances.get(record.pluginId);
         const available =
-            provider?.host &&
-            (provider.state === PluginState.ACTIVE || provider.state === PluginState.PAUSED);
+            provider?.host && (provider.state === PluginState.ACTIVE || provider.state === PluginState.PAUSED);
         if (!available) {
             throw new PluginError(`服务 ${name} 的提供方 ${record.pluginId} 当前不可用`);
         }
@@ -146,23 +145,7 @@ export class PluginManager {
      */
     list() {
         return [...this.#instances.values()]
-            .map((instance) => ({
-                id: instance.id,
-                name: instance.manifest.name,
-                title: instance.manifest.title ?? '',
-                titles: instance.manifest.titles ?? [],
-                version: instance.manifest.version,
-                description: instance.manifest.description,
-                author: instance.manifest.author,
-                state: instance.state,
-                running: instance.state === PluginState.ACTIVE || instance.state === PluginState.STARTED,
-                paused: instance.state === PluginState.PAUSED,
-                generation: instance.generation,
-                retries: instance.retries,
-                provides: instance.manifest.provides ?? [],
-                inject: instance.manifest.inject ?? [],
-                error: instance.error,
-            }))
+            .map((instance) => instance.summary())
             .sort((a, b) => a.id.localeCompare(b.id));
     }
 
@@ -246,6 +229,28 @@ export class PluginManager {
     async startEnabled() {
         await this.#preload();
 
+        const { ordered, unroutable } = this.#resolveStartOrder();
+
+        const results = [];
+        for (const id of ordered) {
+            const instance = this.#instances.get(id);
+            if (!instance) continue;
+            const started = await this.#startOne(instance, unroutable);
+            if (started) results.push(started);
+        }
+
+        if (results.length) {
+            logger.debug(`本轮启动 ${results.length} 个: ${results.map((item) => item.id).join(', ')}`);
+        }
+        return results;
+    }
+
+    /**
+     * 算出启动拓扑序与缺口服务
+     *
+     * `resolveDependencies` 只覆盖有清单的插件，这里补齐兜底。
+     */
+    #resolveStartOrder() {
         const instances = [...this.#instances.values()];
         const { order, missing, cycles } = resolveDependencies(instances.map((instance) => instance.manifest));
 
@@ -259,7 +264,6 @@ export class PluginManager {
             unroutable.set(item.id, [...(unroutable.get(item.id) ?? []), ...item.needs]);
         }
 
-        // resolveDependencies 只覆盖有清单的插件，这里补齐兜底
         const ordered = [...order];
         const seen = new Set(ordered);
         for (const instance of instances) {
@@ -267,43 +271,43 @@ export class PluginManager {
             seen.add(instance.id);
             ordered.push(instance.id);
         }
+        return { ordered, unroutable };
+    }
 
-        const results = [];
-        for (const id of ordered) {
-            const instance = this.#instances.get(id);
-            if (!instance) continue;
+    /**
+     * 启动单个插件
+     *
+     * 单个失败不拖垮其余插件，异常在这里吞掉并记日志。
+     * @returns {Promise<any | null>} 未启动时返回 null
+     */
+    async #startOne(instance, unroutable) {
+        const id = instance.id;
 
-            // 已在运行的插件不参与本轮判定，避免重新扫描时无故下线
-            if (instance.state === PluginState.ACTIVE || instance.state === PluginState.PAUSED) continue;
+        // 已在运行的插件不参与本轮判定，避免重新扫描时无故下线
+        if (instance.state === PluginState.ACTIVE || instance.state === PluginState.PAUSED) return null;
 
-            if (!this.enabledOf(id)) {
-                instance.state = PluginState.DISABLED;
-                logger.debug(`${id} 已禁用，跳过`);
-                continue;
-            }
-
-            const missingServices = unroutable.get(id);
-            if (missingServices?.length) {
-                const detail = new PluginError(`缺少依赖服务: ${missingServices.join(', ')}`);
-                await this.#onFailure(instance, detail);
-                logger.error(`${id} 未启动，${detail.message}`);
-                continue;
-            }
-
-            try {
-                const started = await this.enable(id);
-                results.push(started);
-                logger.info(`${id} 已初始化完毕`);
-            } catch (error) {
-                // 单个插件启动失败不应拖垮整个机器人，其余插件继续
-                logger.error(`${id} 启动失败: ${messageOf(error)}`);
-            }
+        if (!this.enabledOf(id)) {
+            instance.state = PluginState.DISABLED;
+            logger.debug(`${id} 已禁用，跳过`);
+            return null;
         }
 
-        if (results.length) {
-            logger.debug(`本轮启动 ${results.length} 个: ${results.map((item) => item.id).join(', ')}`);
+        const missingServices = unroutable.get(id);
+        if (missingServices?.length) {
+            const detail = new PluginError(`缺少依赖服务: ${missingServices.join(', ')}`);
+            await this.#onFailure(instance, detail);
+            logger.error(`${id} 未启动，${detail.message}`);
+            return null;
         }
-        return results;
+
+        try {
+            const started = await this.enable(id);
+            logger.info(`${id} 已初始化完毕`);
+            return started;
+        } catch (error) {
+            logger.error(`${id} 启动失败: ${messageOf(error)}`);
+            return null;
+        }
     }
 
     /**

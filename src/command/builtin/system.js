@@ -29,8 +29,6 @@ async function report(session, app) {
     await session.reply(formatStatus(app));
 }
 
-/** `/restart` */
-
 /**
  * 重启框架
  *

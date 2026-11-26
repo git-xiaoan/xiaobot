@@ -56,6 +56,19 @@ test('校验必填参数', () => {
     assert.equal(good.registered, true);
 });
 
+test('location 的经纬度必填（v12 标准段）', () => {
+    const missing = validateSegment({ type: 'location', data: { title: '某地' } });
+    assert.equal(missing.ok, false, '缺经纬度不应放行');
+    assert.match(missing.message, /latitude/);
+
+    const onlyLat = validateSegment({ type: 'location', data: { latitude: 30 } });
+    assert.equal(onlyLat.ok, false, '只给纬度也不够');
+    assert.match(onlyLat.message, /longitude/);
+
+    const good = validateSegment({ type: 'location', data: { latitude: 30, longitude: 120 } });
+    assert.equal(good.ok, true);
+});
+
 test('扩展消息段原样透传，不报错', () => {
     const result = validateSegment({ type: 'qq.face', data: { id: '1' } });
     assert.equal(result.ok, true);

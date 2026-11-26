@@ -3,10 +3,8 @@ import { logger } from '../../shared/logger/logger.js';
 /**
  * 适配器 SPI 上下文
  *
- * 适配器能用到内核的哪些能力，全部在这里定义。适配器只依赖这个对象，
- * 不 import 内核任何模块。
- *
- * 配置不在这里提供：`Adapter` 基类已存为 `this.config`。
+ * 适配器能用到内核的哪些能力，全在这里定义：适配器只依赖本对象，不 import 内核任何模块。
+ * 配置不在这里提供（`Adapter` 基类已存为 `this.config`）。
  *
  * @param {{
  *   adapterId: string,

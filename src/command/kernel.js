@@ -9,19 +9,14 @@ const MODULES = [system, log, plugin, update];
 /**
  * 内核指令装配
  *
- * 本文件只做组装：把各指令模块登记进注册表，并按模块自述生成 `/help`。
- * 新增指令 = 在 `builtin/` 下新建或扩展一个模块，然后往 `MODULES` 里加一行，
- * 不必维护任何手写的中央清单。
+ * 只做组装：把 `builtin/` 下的指令模块登记进注册表，并按模块自述生成 `/help`。
+ * 新增指令 = 新建一个模块 + 往 `MODULES` 加一行，不需要改中央清单。
  *
- * 目录约定：
- * - 本目录（`src/command/`）只放基础设施：`kernel` 装配、`registry` 注册表、`job` 公共设施
- * - `builtin/` 收纳全部内置指令，一个模块一个文件，互不引用
+ * 目录约定：本目录只放基础设施（`kernel` / `registry` / `job`），
+ * `builtin/` 收纳全部内置指令，一个模块一个文件、互不引用。
  *
- * 模块约定（每个指令模块导出）：
- * - `commands`: `[{ name, usage, handler(session, args, { app }) }]`
- *   `usage` 是 `/help` 里显示的那一行，写清参数与作用
- *
- * 只有收到消息的那个账号的 `owner` 名单能触发。
+ * 模块约定：导出 `commands: [{ name, usage, handler(session, args, { app }) }]`，
+ * `usage` 即 `/help` 里那一行。
  *
  * @param {import('./registry.js').CommandRegistry} registry
  * @param {() => any} getApp 惰性取 App

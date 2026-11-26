@@ -1,5 +1,6 @@
 import { fail, ok } from '../../action/response.js';
 import { RetCode } from '../../shared/retcode.js';
+import { toStr } from '../../shared/util.js';
 import { buildContent } from './mapping.js';
 import { secondsOf } from './rest.js';
 import { MESSAGE_CHANNEL_KEY } from './constants.js';
@@ -34,9 +35,7 @@ export function rememberChannel(ctx, messageId, channelId) {
 }
 
 /** 取字符串参数，缺省返回空串 */
-function str(value) {
-    return value === undefined || value === null ? '' : String(value);
-}
+const str = toStr;
 
 /**
  * 发送消息

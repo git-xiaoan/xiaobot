@@ -3,7 +3,8 @@ import { RetCode } from '../../shared/retcode.js';
 import { AccountStatus } from '../account/status.js';
 import { AdapterCapabilities } from './capabilities.js';
 import { Transport } from './transport.js';
-import { MediaCache, decodeInline, downloadUrl } from '../../shared/cache.js';
+import { MediaCache } from '../../shared/media/cache.js';
+import { decodeInline, downloadUrl } from '../../shared/media/download.js';
 import { logger } from '../../shared/logger/logger.js';
 import { CACHE_DIR } from '../../shared/paths.js';
 

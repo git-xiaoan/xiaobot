@@ -1,20 +1,9 @@
 /**
  * Worker 侧插件运行时（框架侧）
  *
- * 这里只有管道：
- *
- * - 收宿主发来的消息，按 `kind` 转给 SDK 运行时
- * - 提供 `rpc()`：把插件的请求送出去，等宿主回执兑现 Promise
- * - 把日志写入端接到 `postMessage`（含 `console.*` 的接管）
- *
+ * 这里只有管道：收宿主消息按 `kind` 转给 SDK 运行时、`rpc()` 把请求送出去、
+ * 把日志写入端接到 `postMessage`（含 `console.*` 接管）。
  * 「插件怎么写、有哪些能力」全在 `sdk/runtime/`。
- *
- * 通信协议：
- *
- * ```
- * 内核 ──call / event / enabled / pause / resume / service-req──▶ worker
- *      ◀──result / log / service-reg / service-res / rpc / resumed──
- * ```
  */
 
 import { parentPort } from 'node:worker_threads';
@@ -29,14 +18,9 @@ logger.use({
 /**
  * 接管 `console.*`
  *
- * 插件（或其依赖库）的 `console.log` 默认直接写进程 stdout，绕过了日志器。
- * 这里把它们汇入日志器：`console.log` → info、`console.error` → error，
- * 宿主收到的仍是 `{ level, message }`。
- *
- * `process.stdout.write` 由宿主侧的流捕获兜底。
- *
- * 这里补插件 ID 前缀：`console` 是任意代码在写，框架是唯一知道归属的一方。
- * 插件自己用 `logger` 写的内容不经此处。
+ * 插件的 `console.log` 默认直写 stdout、绕过日志器，这里汇入日志器
+ * （`log` → info、`error` → error）。`console` 是任意代码在写，
+ * 所以由框架补插件 ID 前缀；插件自己用 `logger` 写的内容不经此处。
  */
 const CONSOLE_LEVELS = Object.freeze({
     log: 'info',

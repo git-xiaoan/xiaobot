@@ -1,17 +1,7 @@
 /**
- * 插件管理策略
+ * 插件管理策略（来自 `config/plugin.yaml`）
  *
- * 来自 `config/plugin.yaml`：
- *
- * ```yaml
- * defaults:
- *   enabled: true
- * plugins:
- *   example:
- *     enabled: false
- * ```
- *
- * `defaults` 兜底，`plugins.<id>` 单独覆盖。
+ * `defaults.enabled` 兜底，`plugins.<id>.enabled` 单独覆盖。
  */
 export class PluginPolicy {
     #defaults = { enabled: true };

@@ -1,12 +1,7 @@
 /**
- * 字段校验（无状态）
+ * 字段校验与类型判定（无状态）
  *
- * 多个层次共用的校验规则：
- *
- * - 平台名：`core/config` 与 `event` 共用同一口径
- * - 主人名单：`core/config` 与 `core/account` 共用归一化逻辑
- *
- * 放在 `shared` 是因为配置层、账号层、事件层都要用。
+ * 配置层、账号层、事件层共用的同一口径：平台名格式、主人名单归一、对象类型判定。
  *
  * @module shared/validate
  */
@@ -42,4 +37,28 @@ export function normalizeOwners(owners) {
         .filter((item) => item !== null && item !== undefined && String(item).trim())
         .map((item) => String(item).trim());
     return [...new Set(list)];
+}
+
+// ── 类型判定 ──────────────────────────────────────────────
+
+/**
+ * 是否「记录型」对象：非 null、非数组
+ *
+ * 不排除类实例（如 `Date`）。配置项校验用这个口径。
+ * @param {unknown} value
+ */
+export function isRecord(value) {
+    return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+/**
+ * 是否「纯对象」：`{}` 字面量或 `Object.create(null)`
+ *
+ * 比 `isRecord` 严：类实例、`Date`、`Map` 都不算。事件过滤器用这个口径。
+ * @param {unknown} value
+ */
+export function isPlainObject(value) {
+    if (!isRecord(value)) return false;
+    const proto = Object.getPrototypeOf(value);
+    return proto === Object.prototype || proto === null;
 }

@@ -30,15 +30,7 @@ function formatTime(date, withDate) {
 }
 
 /**
- * 拼一行日志
- *
- * 只有三段：时间、级别、内容。归属信息写进内容里。
- *
- * ```text
- * [15:29:36.920][INFO] 配置已加载完毕
- * [15:29:36.976][DEBUG] example 已初始化完毕
- * [15:38:32.180][INFO] 启动完成
- * ```
+ * 拼一行日志：`[时间][级别] 内容`（归属信息写在内容里）
  *
  * @param {any} logEvent
  * @param {{ withDate?: boolean, colour?: boolean }} [options]

@@ -4,25 +4,9 @@ import { fileURLToPath } from 'node:url';
 /**
  * 全局路径
  *
- * 硬编码常量，直接 import 使用：
- *
- * ```js
- * import { DATA_DIR, LOGS_DIR } from '../shared/paths.js';
- * ```
- *
- * 不可配置覆盖；需要换位置时用挂载点或软链接。
- *
- * | 常量 | 位置 | 用途 |
- * | --- | --- | --- |
- * | `ROOT` | 项目根 | 所有路径的基准 |
- * | `DEFAULTS_DIR` | `<root>/resources/config/` | 默认配置层 |
- * | `CONFIG_DIR` | `<root>/config/` | 用户配置层；插件数据在 `<此目录>/<插件ID>/` |
- * | `DATA_DIR` | `<root>/data/` | 存储、账号状态 |
- * | `LOGS_DIR` | `<root>/data/logs/` | 日志 |
- * | `TEMP_DIR` | `<root>/temp/` | 上传中转、调试产物，可随时清空 |
- * | `CACHE_DIR` | `<root>/temp/cache/` | 入站媒体缓存（按大小自动修剪） |
- * | `PLUGINS_DIR` | `<root>/plugins/` | 插件包目录 |
- * | `PACKAGE_FILE` | `<root>/package.json` | 读版本号 |
+ * 硬编码常量，不可配置覆盖（需要换位置时用挂载点或软链接）。
+ * 全部以 `ROOT` 为基准：`resources/config/` 默认配置层、`config/` 用户层与插件数据、
+ * `data/` 存储与日志、`temp/` 中转与媒体缓存、`plugins/` 插件包。
  */
 
 /** 项目根目录（本文件位于 `src/shared/paths.js`，向上两级） */

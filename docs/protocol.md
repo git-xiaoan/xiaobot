@@ -1,5 +1,5 @@
 > Current version: v2.0.0
-> Source: `src/event/validate.js`, `src/shared/message/segment.js`, `src/action/spec.js`, `src/action/response.js`, `src/shared/cache.js`, `src/shared/retcode.js`
+> Source: `src/event/validate.js`, `src/shared/message/segment.js`, `src/action/spec.js`, `src/action/response.js`, `src/shared/media/cache.js`, `src/shared/retcode.js`
 
 # 框架 ↔ 插件数据契约
 
@@ -69,7 +69,7 @@ SDK 把事件包成 `Event`，提供只读访问器与回复糖，**这些都是
 | `audio` | `file_id` | `[音频]` |
 | `video` | `file_id` | `[视频]` |
 | `file` | `file_id` | `[文件:name]` / `[文件]` |
-| `location` | — | `[位置:title]` |
+| `location` | `latitude`、`longitude` | `[位置:title]` |
 | `reply` | `message_id` | `[回复]` |
 
 ## 媒体段字段（框架扩展）
@@ -121,7 +121,7 @@ v12 只规定 `file_id`。框架在此基础上补了落盘字段，**这是契�
 | `group` | `group_id` |
 | `channel` | `guild_id`、`channel_id` |
 
-不在表里的动作不校验参数（无参动作与扩展动作如 `qq.get_msg`）。消息段会按 `capabilities.segments` 检查，不支持的类型返回 `UNSUPPORTED_SEGMENT`。
+不在表里的动作不校验参数（无参动作与扩展动作如 `qq.get_msg`）。`send_message` 还会按适配器能力检查两项：消息段走 `capabilities.segments`（不支持返回 `UNSUPPORTED_SEGMENT`），`detail_type` 走 `capabilities.detailTypes`（不支持返回 `UNSUPPORTED_PARAM`）。
 
 ### 响应
 

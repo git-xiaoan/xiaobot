@@ -1,18 +1,16 @@
 import { ok, fail } from '../../action/response.js';
 import { RetCode } from '../../shared/retcode.js';
 import { normalizeMessage, toAltMessage } from '../../shared/message/message.js';
-import { nowSeconds } from '../../shared/util.js';
+import { nowSeconds, toStr } from '../../shared/util.js';
+
+/** 取字符串参数，缺省返回空串 */
+const str = toStr;
 
 /**
  * Mock 出站动作
  *
- * - **读**：从 `MockWorld` 取数据
- * - **写**：只返回成功，不改变状态；需要改状态时用控制台指令
- *
- * 两处例外：
- * - `send_message` 记入消息表，供 `qq.get_msg` 与 `:recall` 引用
- * - 群公告的增删真实写入
- *
+ * 读：从 `MockWorld` 取数据。写：只返回成功不改状态，需改状态时用控制台指令。
+ * 例外：`send_message` 记入消息表（供 `qq.get_msg` 与撤回引用），群公告的增删真实写入。
  * 全部为纯函数，只依赖 `ctx = { world, self, output }`。
  *
  * @typedef {{
@@ -21,11 +19,6 @@ import { nowSeconds } from '../../shared/util.js';
  *   output: (line: string) => void,
  * }} ActionContext
  */
-
-/** 取字符串参数 */
-function str(value) {
-    return value === undefined || value === null ? '' : String(value);
-}
 
 /**
  * 写入类动作：校验参数 + 回显文案，执行后统一返回 `ok(null)`。

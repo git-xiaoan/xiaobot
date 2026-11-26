@@ -36,7 +36,7 @@ export function ready() {
     return teardown !== null;
 }
 
-/** 是否正在退出 */
+/** 是否已开始退出（测试与调试用） */
 export function isExiting() {
     return running !== null;
 }

@@ -2,27 +2,15 @@
 /**
  * xiaobot 插件 SDK
  *
- * 插件只支持继承写法
+ * 插件只支持继承写法：`export default class Demo extends Plugin { ... }`。
+ * 插件名（ID）取自 `package.json` 的 `name`，`title` 只是子类标识，
+ * 一个包可导出多个子类（`export default [A, B, C]`）。
  *
- * ```js
- * import { Plugin } from 'xiaobot/sdk';
+ * **本文件是插件的稳定契约**，只导出「写插件真的会遇到」的东西。
+ * 运行时内部构件在 `xiaobot/sdk/internal`，那里不承诺兼容。
  *
- * export default class Demo extends Plugin {
- *     constructor() {
- *         super({ title: '示例', dsc: '演示', event: 'message', apps: [help] });
- *     }
- * }
- * ```
- *
- * 插件名（ID）取自 `package.json` 的 `name`；`title` 只是这个子类的标识，
- * 一个包可以导出多个子类：`export default [A, B, C]`。
- *
- * **这个文件是插件的稳定契约**：只导出「写插件真的会遇到」的东西。
- * 运行时内部构件（`createRuntime`、`RuleTable`、`Timers`、`WorkerStorage`…）
- * 在 `xiaobot/sdk/internal`，那里不承诺兼容。
- *
- * 插件不需要框架的任何内部模块：路径与日志是模块级单例，其余能力
- * （配置、存储、定时器、渲染、服务）在 `this.ctx` / `Plugin` 的 getter 上。
+ * 路径与日志是模块级单例，其余能力（配置、存储、定时器、渲染、服务）
+ * 在 `this.ctx` / `Plugin` 的 getter 上。
  */
 
 // ── 写插件必需 ──────────────────────────────────────────────

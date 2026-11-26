@@ -1,21 +1,14 @@
 /**
  * 日志
  *
- * 单例模块：任何位置 `import { logger }` 即可使用。
+ * 单例模块：任意位置 `import { logger }` 即可用。签名与 `console` 一致，
+ * 多参数按空格拼接，`Error` 取堆栈、对象走 JSON。
  *
- * 一条日志固定三段：**时间、级别、内容**。时间与级别由 `manager.js` 的 layout
- * 负责，本文件只做内容归一。归属信息（插件 / 账号 / 适配器）由调用方写进内容：
+ * 写进内容的归属信息由调用方自己加（如 `mock 连接断开`）；
+ * 时间与级别由 `manager.js` 的 layout 补。
  *
- * ```js
- * logger.info('启动完成');
- * logger.warn('mock 连接断开（10000）');
- * logger.error(`群 123 主动发言失败: ${error.message}`);
- * ```
- *
- * 签名与 `console` 一致：多个参数按空格连接，`Error` 取堆栈、对象走 JSON。
- *
- * 写入端由 `LogManager`（主线程）或 postMessage 适配器（worker 线程）通过 `use()` 注入。
- * 各线程有独立的模块图，需各自 `use()` 一次。
+ * 写入端由 `LogManager`（主线程）或 postMessage 适配器（worker）通过 `use()` 注入，
+ * 各线程有独立模块图，需各自 `use()` 一次。
  *
  * @typedef {{ write: (level: string, message: string) => void }} LogWriter
  */

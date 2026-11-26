@@ -7,7 +7,7 @@ import { REQUIRED_PARAMS, SEND_TARGET_FIELDS, hasValue } from './spec.js';
 import { fail, fromError, ok } from './response.js';
 import { RetCode } from '../shared/retcode.js';
 import { logger } from '../shared/logger/logger.js';
-import { MediaCache } from '../shared/cache.js';
+import { MediaCache } from '../shared/media/cache.js';
 import { CACHE_DIR } from '../shared/paths.js';
 
 /**
@@ -133,6 +133,13 @@ import { CACHE_DIR } from '../shared/paths.js';
             payload = this.#validateParams(action, params);
             if (action === 'send_message') {
                 assertSupportedSegments(payload.message, adapter.capabilities.segments);
+                // 入站侧有同样校验，出站不能只靠适配器自己报错
+                if (!adapter.capabilities.supportsDetailType(payload.detail_type)) {
+                    throw new ActionError(
+                        `适配器 ${adapter.type} 不支持 detail_type=${payload.detail_type}`,
+                        RetCode.UNSUPPORTED_PARAM
+                    );
+                }
             }
         } catch (error) {
             return fromError(error, echo);

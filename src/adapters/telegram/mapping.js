@@ -5,14 +5,11 @@ import { seg } from '../../shared/message/segment.js';
 import { newId, nowSeconds } from '../../shared/util.js';
 
 /**
- * Telegram 与 OneBot v12 的双向映射
+ * Telegram 与 OneBot v12 的双向映射（纯函数）
  *
- * 全部是纯函数，便于单测，也便于对照文档排查字段问题。
- *
- * 身份映射：
- * - private chat  → message.private（user_id = from.id）
- * - group / supergroup → message.group（group_id = chat.id）
- * - channel_post  → message.channel（约定 guild_id = channel_id = chat.id）
+ * 身份映射：private chat → `message.private`（`user_id = from.id`）；
+ * group / supergroup → `message.group`（`group_id = chat.id`）；
+ * channel_post → `message.channel`（约定 `guild_id = channel_id = chat.id`）。
  */
 
 // ── 入站 ────────────────────────────────────────────────────

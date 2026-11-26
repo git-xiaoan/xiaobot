@@ -15,6 +15,9 @@ function fakePlugins() {
         state,
         generation,
         error: null,
+        summary() {
+            return { id, name: `插件 ${id}`, version: '1.0.0', state, generation, error: null };
+        },
     });
 
     return {

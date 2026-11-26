@@ -5,11 +5,10 @@ import { ROOT } from '../paths.js';
 import { createSegment, segmentAlt, validateSegment } from './segment.js';
 
 /**
- * 消息数据类型
+ * 消息数据类型（OneBot v12）
  *
+ * 事件里的 `message` 必须是段数组；动作参数允许字符串 / 单段 / 段数组。
  * 见 https://12.onebot.dev/interface/message/type/
- * - 事件中的 message 必须是消息段数组
- * - 动作参数中的 message 可以是字符串、单个消息段或消息段数组
  */
 
 /**

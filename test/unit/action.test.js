@@ -19,6 +19,7 @@ function setup() {
         type: 'fake',
         capabilities: {
             supportsAction: (action) => ['send_message', 'get_self_info'].includes(action),
+            supportsDetailType: () => true,
             segments: new Set(['text']),
         },
         callAction: async ({ action }) => (action === 'send_message' ? ok({ message_id: 'm1' }) : ok({})),
@@ -108,6 +109,40 @@ test('账号离线时拒绝调用', async () => {
     assert.equal(response.retcode, RetCode.PLATFORM_ERROR);
 });
 
+test('出站也校验 detail_type：未声明的直接在框架侧拒绝', async () => {
+    const accounts = new AccountManager();
+    accounts.register({ id: 'bot', self: { platform: 'mock', user_id: '1' }, adapterId: 'a1' });
+    accounts.setStatus('bot', AccountStatus.ONLINE);
+
+    let entered = 0;
+    const adapters = new Map();
+    adapters.set('a1', {
+        type: 'fake',
+        capabilities: {
+            supportsAction: () => true,
+            // 与 discord / qqguild 一致：只支持私聊与频道
+            supportsDetailType: (detailType) => ['private', 'channel'].includes(detailType),
+            segments: new Set(['*']),
+        },
+        callAction: async () => {
+            entered += 1;
+            return ok({ message_id: 'm1' });
+        },
+    });
+
+    const dispatcher = new ActionDispatcher({ accounts, adapters, timeoutMs: 1000 });
+    const response = await dispatcher.call({
+        accountId: 'bot',
+        action: 'send_message',
+        params: { detail_type: 'group', group_id: '9', message: 'hi' },
+    });
+
+    assert.equal(response.status, 'failed');
+    assert.equal(response.retcode, RetCode.UNSUPPORTED_PARAM);
+    assert.match(response.message, /不支持 detail_type=group/);
+    assert.equal(entered, 0, '校验在进适配器之前完成，不该白跑一次');
+});
+
 /** 支持任意声明动作的适配器，用于验证参数契约表 */
 function setupWithActions(actions) {
     const accounts = new AccountManager();
@@ -120,6 +155,7 @@ function setupWithActions(actions) {
         type: 'fake',
         capabilities: {
             supportsAction: (action) => actions.includes(action),
+            supportsDetailType: () => true,
             segments: new Set(['text']),
         },
         callAction: async ({ action, params }) => {
@@ -223,7 +259,11 @@ test('动作超时返回 20002（处理器错误），不是网络错误', async
                 'a1',
                 {
                     type: 'fake',
-                    capabilities: { supportsAction: () => true, segments: new Set(['*']) },
+                    capabilities: {
+                        supportsAction: () => true,
+                        supportsDetailType: () => true,
+                        segments: new Set(['*']),
+                    },
                     callAction: () => new Promise(() => {}), // 永不 resolve
                 },
             ],
@@ -278,7 +318,11 @@ test('适配器返回 failed 但没给 retcode 时用 20002', async () => {
                 'a1',
                 {
                     type: 'fake',
-                    capabilities: { supportsAction: () => true, segments: new Set(['*']) },
+                    capabilities: {
+                        supportsAction: () => true,
+                        supportsDetailType: () => true,
+                        segments: new Set(['*']),
+                    },
                     callAction: async () => ({ status: 'failed', message: '上游拒绝' }),
                 },
             ],

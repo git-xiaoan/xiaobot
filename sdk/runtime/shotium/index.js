@@ -10,18 +10,8 @@ import { renderFile as renderTemplateFile } from './template.js';
  * shotium：HTML → 图片
  *
  * 框架级渲染能力，插件发图（设置面板、统计报表、帮助文档）时不必各装一套 puppeteer。
- *
- * 设计要点：
- * - **不加新依赖**：直接用 CDP 协议（复用已有的 `ws`）驱动系统浏览器。
- * - **一个浏览器进程 + 每次渲染一个标签页**：浏览器常驻，标签页用完即关。
- * - **空闲自动退出**：避免常驻浏览器白占内存。
- *
- * ```js
- * import { shotium } from './shotium/index.js';
- *
- * const png = await shotium.renderHtml('<h1>你好</h1>', { width: 800 });
- * const jpg = await shotium.renderFile('/abs/page.html', { type: 'jpeg', quality: 80 });
- * ```
+ * 不加新依赖：用 CDP 协议（复用已有的 `ws`）驱动系统浏览器。
+ * 一个浏览器进程 + 每次渲染一个标签页，空闲自动退出，不白占内存。
  */
 
 /** 默认渲染参数 */

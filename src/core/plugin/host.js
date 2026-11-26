@@ -15,19 +15,11 @@ const LOG_LEVELS = new Set(['trace', 'debug', 'info', 'warn', 'error', 'fatal'])
  * 插件宿主
  *
  * 每个插件独占一个 `worker_threads` 线程：独立堆、独立事件循环、独立模块图。
- * 好处：
+ * `terminate()` 丢弃整个 isolate，热重载不留旧模块；插件死循环 / OOM 只影响自己。
  *
- * 1. **真正的卸载**：`terminate()` 丢弃整个 isolate，反复热重载不留旧模块。
- * 2. **故障隔离**：插件死循环、OOM 只影响自己，内核据此把该插件标记为 FAILED。
+ * 跨边界能力走协议：内核发 `call` / `event` / 启停 / 服务请求，worker 回
+ * `result` / `log` / 服务注册与响应 / `rpc`。
  *
- * 跨边界的能力都走协议：
- *
- * ```
- * 内核 ──call / event / enabled / pause / resume / service-req──▶ worker
- *      ◀──result / log / service-reg / service-res / rpc / resumed──
- * ```
- *
- * `enabled` 只切事件闸门（蓝绿静音启动、停用前 drain）；
  * `pause` / `resume` 才表示语义上的暂停与恢复，对应插件的 `onPause` / `onResume`。
  * 恢复时闸门保持关闭，等 worker 回报 `resumed` 再打开。
  *

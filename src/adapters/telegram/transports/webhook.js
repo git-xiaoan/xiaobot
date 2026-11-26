@@ -22,7 +22,7 @@ export class WebhookTransport {
     constructor(options = {}) {
         this.#host = options.host ?? '0.0.0.0';
         this.#port = options.port ?? 0;
-        this.#path = normalizePath(options.path);
+        this.#path = normalizeRoutePath(options.path);
         this.#secretToken = options.secretToken ?? '';
     }
 
@@ -113,9 +113,10 @@ export class WebhookTransport {
     }
 }
 
-function normalizePath(path) {
-    if (!path) return '/';
-    return path.startsWith('/') ? path : `/${path}`;
+/** 规范化 webhook 路径：确保以 `/` 开头 */
+function normalizeRoutePath(route) {
+    if (!route) return '/';
+    return route.startsWith('/') ? route : `/${route}`;
 }
 
 async function readJson(req) {

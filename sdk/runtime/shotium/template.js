@@ -3,20 +3,11 @@ import path from 'node:path';
 import { ShotiumError } from './errors.js';
 
 /**
- * 模板引擎
+ * 模板引擎（art-template 常用子集）
  *
- * 支持 art-template 的常用子集：
- *
- * ```html
- * {{ expr }}            输出（HTML 转义）
- * {{@ expr }}           输出（不转义）
- * {{if expr}}…{{else if expr}}…{{else}}…{{/if}}
- * {{each list item}}…{{/each}}
- * {{each list item index}}…{{/each}}
- * ```
- *
- * 实现方式是把模板编译成 JS 函数体，用 `with(data)` 提供作用域，
- * 因此数据里的函数（如 `fmt`）可以直接调用。模板属于可信代码，不做沙箱。
+ * 支持 `{{ expr }}`（转义）、`{{@ expr }}`（不转义）、`{{if}}` / `{{each}}`。
+ * 实现是把模板编译成 JS 函数体，用 `with(data)` 提供作用域，
+ * 因此数据里的函数可直接调用。模板属于可信代码，不做沙箱。
  */
 
 /** HTML 转义 */

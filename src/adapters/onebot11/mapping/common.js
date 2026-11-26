@@ -3,7 +3,7 @@
  *
  * CQ 码转义、ID 归一化。纯函数，被 inbound / outbound 共用。
  */
-import { nowSeconds } from '../../../shared/util.js';
+import { nowSeconds, toStr } from '../../../shared/util.js';
 
 // ── 基础工具 ────────────────────────────────────────────────
 
@@ -29,8 +29,7 @@ export function escapeCq(text) {
 
 /** 把 v11 的整数 ID 统一转为字符串，避免精度丢失 */
 export function toId(value) {
-    if (value === undefined || value === null) return '';
-    return String(value);
+    return toStr(value);
 }
 
 /** v11 时间为整数秒 */

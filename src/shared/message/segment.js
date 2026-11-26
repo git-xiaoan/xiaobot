@@ -68,6 +68,8 @@ registerSegment('file', {
 });
 
 registerSegment('location', {
+    // v12 规定经纬度必填；缺了当地图卡顿处理没有意义
+    required: ['latitude', 'longitude'],
     alt: (data) => (data.title ? `[位置:${data.title}]` : '[位置]'),
 });
 

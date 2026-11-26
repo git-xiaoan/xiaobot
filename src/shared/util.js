@@ -43,6 +43,14 @@ export function nowSeconds() {
 }
 
 /**
+ * 任何值 → 字符串，null / undefined 归一为空串
+ * @param {unknown} value
+ */
+export function toStr(value) {
+    return value === undefined || value === null ? '' : String(value);
+}
+
+/**
  * 错误对象 → 一行文本
  *
  * `Error` 取 `message`，其它直接 `String()`。

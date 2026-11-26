@@ -1,34 +1,12 @@
 /**
  * 插件基类
  *
- * 一个插件包由**一个类 + 若干功能模块**组成：
+ * 一个插件包 = 一个类 + 若干功能模块。模块是纯对象（`export default { … }`），
+ * 由插件类自己 import 后放进 `super({ apps })`；数组顺序即装配顺序。
  *
- * - 类持有生命周期与业务逻辑，所有声明写在 `super()` 里
- * - 模块是纯对象（`export default { … }`），由插件类 **自己 import** 后放进 `super({ apps })`
- *
- * 框架不做任何目录扫描：模块在哪、怎么分层，完全由插件作者决定，
- * 只要最终以对象形式出现在 `apps` 数组里。数组顺序即装配顺序。
- *
- * ```js
- * import { Plugin } from 'xiaobot/sdk';
- * import chat from './apps/chat.js';
- *
- * export default class Aichat extends Plugin {
- *     constructor() {
- *         super({ title: 'AI 聊天', apps: [chat] });
- *     }
- *
- *     async onLoad() {
- *         // 不需要 super.onLoad()：模块钩子由框架驱动
- *     }
- * }
- * ```
- *
- * 处理器收到事件对象 `e`（`Event`）作为**唯一参数**。返回 `true` 表示消息
- * 已被处理，同插件后续规则不再执行。
- *
- * 生命周期三个钩子都可以不写：规则、事件订阅、`this.effect()`、`this.timers`
- * 登记的资源都由框架回收，只有自己开的 socket / 子进程这类堆资源才需要 `onStop`。
+ * 处理器收到 `Event` 作为唯一参数，返回 `true` 表示已处理。
+ * 规则、订阅、`this.effect()`、`this.timers` 登记的资源都由框架回收；
+ * 只有自开的 socket / 子进程才需要 `onStop`。
  */
 
 import { logger } from '../src/shared/logger/logger.js';
@@ -177,19 +155,11 @@ export class Plugin {
     /**
      * 定时器
      *
-     * 在插件自己的线程里创建，回调也在本线程执行，`this` 就是插件实例。
-     * 任务定义会落盘，暂停、停用与进程重启后都能还原。
+     * 在本线程创建，回调也在本线程执行，`this` 是插件实例。任务定义会落盘，
+     * 暂停、停用与进程重启后都能还原。
      *
-     * ```js
-     * async onStart() {
-     *     this.timers.interval(60_000, 'housekeep', '每分钟清理');
-     *     this.timers.cron('0 0 8 * * *', 'morning', '早安播报');
-     *     this.timers.timeout(5_000, 'audit', '启动校验');
-     * }
-     * ```
-     *
-     * 第二参传**方法名**才能持久化（函数无法序列化）；传函数只活在内存里，会告警。
-     * 停用插件时框架自动取消全部任务；需要提前取消时用返回的 `{ cancel() }`。
+     * 第二参传方法名才能持久化（函数无法序列化，传函数只活在内存里并告警）。
+     * 停用插件时框架自动取消全部任务，需要提前取消时用返回的 `{ cancel() }`。
      */
     get timers() {
         return this.ctx?.timers ?? null;

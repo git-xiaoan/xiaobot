@@ -1,21 +1,18 @@
 /**
  * 事件过滤器
  *
- * `EventBus` 的订阅、插件 `ctx.on`、插件规则 `rule.event` 都用它编译。
+ * `EventBus` 订阅、插件 `ctx.on`、规则 `rule.event` 共用这一份实现。合法写法：
  *
- * 支持五种写法：
+ * - 省略 / `null` —— 匹配全部
+ * - `'message'` —— `type` 或 `detail_type` 命中即可
+ * - `'message.group'` / `'message.group.normal'` —— 逐层加限定（`normal` 为默认子类型）
+ * - `{ type, detail_type, platform }` —— 对象浅匹配，`platform` 取 `event.self.platform`
+ * - `(event, meta) => boolean` —— 自定义谓词
  *
- * | 写法 | 说明 |
- * | --- | --- |
- * | 省略 / `null` | 匹配全部事件 |
- * | `'message'` | 单段：`type` 或 `detail_type` 命中即可 |
- * | `'message.group'` | `type` + `detail_type` |
- * | `'message.group.normal'` | 再加 `sub_type`，其中 `normal` 视为默认子类型，不做严格比较 |
- * | `{ type, detail_type, platform }` | 对象浅匹配，`platform` 自动取 `event.self.platform` |
- * | `(event, meta) => boolean` | 自定义谓词 |
- *
- * 数组表示逻辑或。正则不是合法过滤器（规则的 `reg` 才是正则）。
+ * 数组表示逻辑或。正则非法（规则的 `reg` 才是正则）。
  */
+
+import { isPlainObject } from '../shared/validate.js';
 
 /**
  * @param {unknown} filter
@@ -52,13 +49,6 @@ export function createMatcher(filter) {
     }
 
     throw new TypeError(`无效的事件过滤器：${describe(filter)}`);
-}
-
-/** 普通对象（排除 null、数组与内建实例） */
-function isPlainObject(value) {
-    if (value === null || typeof value !== 'object' || Array.isArray(value)) return false;
-    const proto = Object.getPrototypeOf(value);
-    return proto === Object.prototype || proto === null;
 }
 
 /** 报错信息里的类型描述 */

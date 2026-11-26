@@ -2,32 +2,17 @@
 /**
  * 一次性更新助手（脱离主进程运行）
  *
- * 由 `/update` 指令拉起，主进程随即退出，本助手接着完成：
+ * 由 `/update` 拉起，主进程随即退出，本助手完成：
+ * 等旧进程退出 → `git pull --ff-only` → 重启 → 等就绪标记；超时则 `git reset --hard` 再重启。
  *
- * ```
- * 等待旧进程退出 → git pull --ff-only → 重启服务 → 等就绪标记
- *                                          ↓ 超时
- *                                      git reset --hard <prev> → 再重启
- * ```
+ * 必须在主进程之外：拉取期间主进程还在懒加载，模块图会「一半旧一半新」；
+ * 且主进程退出后就没代码能执行回滚。
  *
- * 为什么必须在主进程之外：
+ * 健康判定看 `temp/ready` 标记而非进程存活（配置读失败时进程活着但 ready 不写）。
+ * 只用 node 基础模块，日志追加到 `data/logs/update.log`。
  *
- * - 拉取期间主进程若还在懒加载模块，会出现「一半旧一半新」的模块图；
- * - 主进程退出后不会再有代码能执行回滚；助手活着才能判断新版本是否真的起来。
- *
- * 健康判定不看进程存活，看框架写的 `temp/ready` 标记：配置读失败退化成默认值时
- * 进程照样活着，但 ready 不会写出来。
- *
- * 只用 node 基础模块（不加载 log4js / 框架配置），日志直接追加到
- * `data/logs/update.log`，在 pm2 模式下也能留痕。
- *
- * 参数：
- * - `--prev <sha>`   更新前的提交，回滚用
- * - `--mode pm2|proc` 谁负责把服务拉起来
- * - `--target <id>`  pm2 模式下是 pm_id；proc 模式下是旧进程 PID
- * - `--skip-pull <true>` 跳过拉取，只重启（`/restart` 用）
- * - `--health-timeout <ms>` 就绪判定超时（默认 90000，测试可调小）
- * - `--root <dir>`   项目根（省略时取本脚本的上一级，供沙盒测试注入）
+ * 参数：`--prev` 回滚目标、`--mode pm2|proc`、`--target` pm_id 或旧 PID、
+ * `--skip-pull true` 只重启、`--health-timeout` 就绪超时、`--root` 项目根。
  */
 
 import { execFile, spawn } from 'node:child_process';

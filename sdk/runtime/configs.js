@@ -16,33 +16,16 @@ import { logger } from '../../src/shared/logger/logger.js';
 /**
  * 插件配置：`config/<插件 ID>/`
  *
- * 目录下每个 yaml 文件都是一份独立配置，由插件自己命名、自己定义结构。三部分：
- *
- * - `deployDefaults()` 把包内默认配置拷到用户目录（首次启动一次）
- * - `PluginConfigFile` 单个文件的读写（内存缓存 + 原子替换）
- * - `PluginConfig`     按名字管理一堆文件，即插件侧的 `ctx.configs`
- *
- * ```js
- * this.configs.set('settings', 'welcome', '欢迎');
- * this.configs.get('settings', 'welcome');
- * this.configs.all('settings');
- * ```
- *
- * 插件也可以直接读写 `this.configDir`。
+ * 目录下每个 yaml 是一份独立配置，由插件自己命名与定义结构。
+ * 插件侧入口是 `this.configs`（`PluginConfig`），也可以直接读写 `this.configDir`。
  */
 
 // ── 默认配置部署 ─────────────────────────────────────────
 
 /**
- * 把插件包内的默认配置拷到用户目录
+ * 把包内默认配置拷到用户目录（目标已存在则跳过）
  *
- * 插件在 `super({ configs })` 里声明：
- *
- * ```js
- * super({ configs: [{ source: 'config/default.yaml', target: 'api.yaml' }] });
- * ```
- *
- * 目标已存在则跳过。
+ * `super({ configs: [{ source: 'config/default.yaml', target: 'api.yaml' }] })`
  *
  * @param {{
  *   pluginDir: string,

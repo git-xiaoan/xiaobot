@@ -1,6 +1,7 @@
 import { readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
-import { decodeInline, downloadUrl, extFromUrl, sniffExt } from '../../../shared/cache.js';
+import { decodeInline, downloadUrl } from '../../../shared/media/download.js';
+import { extFromUrl, sniffExt } from '../../../shared/media/sniff.js';
 import { ROOT } from '../../../shared/paths.js';
 
 /** 单个文件上限：控制台调试用，避免把超大文件塞进事件 */

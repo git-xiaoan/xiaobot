@@ -5,19 +5,9 @@ import { ok } from './response.js';
 /**
  * 插件管理元动作
  *
- * 内核级动作，与具体平台无关，不需要 `self` / `accountId`。
- * 命名用 `plugin.` 前缀。
- *
- * ```js
- * await bot.call('plugin.list');
- * await bot.call('plugin.disable', { id: 'example' });
- * await bot.call('plugin.enable', { id: 'example' });
- * await bot.call('plugin.pause', { id: 'example' });
- * await bot.call('plugin.resume', { id: 'example' });
- * await bot.call('plugin.reload', { id: 'example' });
- * ```
- *
- * 只做转发与参数校验。
+ * 内核级、与平台无关，不需要 `self` / `accountId`，命名统一 `plugin.` 前缀：
+ * `list` / `enable` / `disable` / `pause` / `resume` / `reload`。
+ * 只做转发与参数校验，返回形状统一为插件快照。
  *
  * @param {import('./dispatcher.js').ActionDispatcher} dispatcher
  * @param {() => any} getApp 惰性取 App
@@ -32,15 +22,8 @@ export function registerPluginActions(dispatcher, getApp) {
         return id;
     };
 
-    /** 简要状态，只输出可序列化字段 */
-    const summaryOf = (instance) => ({
-        id: instance.id,
-        name: instance.manifest.name,
-        version: instance.manifest.version,
-        state: instance.state,
-        generation: instance.generation,
-        error: instance.error,
-    });
+    /** 统一快照：与 `plugin.list` 的元素同形 */
+    const summaryOf = (instance) => instance.summary();
 
     dispatcher.register('plugin.list', () => ok(getApp().plugins.list()));
 

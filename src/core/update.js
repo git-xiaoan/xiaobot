@@ -84,13 +84,10 @@ export async function checkFrame(options = {}) {
 /**
  * 拉起更新助手
  *
- * 助手完全脱离本进程（`detached` + `unref`），主进程退出后它继续完成
+ * 助手 `detached` + `unref` 脱离本进程，主进程退出后它继续完成
  * 拉取 → 重启 → 就绪校验 → 必要时回滚。
- *
- * pm2 模式下把 `pm_id` 交给助手，让它用 `pm2 restart` 走守护方的优雅重启；
- * 否则助手自己 spawn 新进程。
- *
- * `skipPull` 用于 `/restart`：跳过拉取，只重启与就绪校验。
+ * pm2 模式下交 `pm_id` 给助手走守护方的优雅重启，否则自己 spawn 新进程。
+ * `skipPull` 供 `/restart` 用：跳过拉取，只重启与就绪校验。
  *
  * @param {{ prev?: string, commits?: number, skipPull?: boolean }} [options]
  * @returns {{ mode: 'pm2' | 'proc', pid: number | null }}

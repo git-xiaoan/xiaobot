@@ -14,7 +14,7 @@
  */
 
 import { ConfigError } from '../../shared/errors.js';
-import { PLATFORM_PATTERN, normalizeOwners } from '../../shared/validate.js';
+import { PLATFORM_PATTERN, isRecord, normalizeOwners } from '../../shared/validate.js';
 import { PLUGINS_DIR } from '../../shared/paths.js';
 import { accountIdOf } from '../account/account.js';
 import { RESERVED_CONFIG_DIRS } from './modules.js';
@@ -34,11 +34,6 @@ export const ADAPTER_DEFAULT_FORBIDDEN = Object.freeze({
     accounts: '账号写在 accounts.yaml',
     enabled: '要关掉某个实例，直接把 accounts.yaml 里那一段注释掉',
 });
-
-/** 普通对象（排除 null 与数组） */
-function isPlainObject(value) {
-    return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
 
 /** 配置来源信息的空形态：保证 `config.sources` 恒为对象 */
 function emptySources() {
@@ -79,10 +74,10 @@ export function substituteEnv(input, env = process.env) {
  * @param {any} override
  */
 export function deepMerge(base, override) {
-    if (!isPlainObject(base) || !isPlainObject(override)) return override === undefined ? base : override;
+    if (!isRecord(base) || !isRecord(override)) return override === undefined ? base : override;
     const result = { ...base };
     for (const [key, value] of Object.entries(override)) {
-        result[key] = isPlainObject(value) && isPlainObject(base[key]) ? deepMerge(base[key], value) : value;
+        result[key] = isRecord(value) && isRecord(base[key]) ? deepMerge(base[key], value) : value;
     }
     return result;
 }
@@ -90,28 +85,17 @@ export function deepMerge(base, override) {
 /**
  * 展开实例
  *
- * `accounts.yaml` 的每一项是一个适配器实例：
+ * `accounts.yaml` 的每一项是一个适配器实例（`name` / `type` / 连接参数 / `accounts`），
+ * 实例配置 = 类型默认值 ⊕ 实例写的字段。
  *
- * ```yaml
- * - name: napcat1      # 实例名；同一类型只开一个时可以省略，默认等于 type
- *   type: onebot11     # 用哪个适配器
- *   url: ws://…        # 连接参数；其余字段继承 adapters/onebot11.yaml 的默认值
- *   accounts:          # 这个实例承载的账号
- *       - platform: qq
- *         user_id: '123456789'
- * ```
- *
- * 产出两样东西：
- * - `instances`：`name → 完整实例配置`（类型默认值 ⊕ 实例字段），`App` 拿它建适配器
- * - `accounts`：扁平账号表，`adapterId` 指向实例名
- *
- * 校验错误一起返回而不是抛出。
+ * 产出 `instances`（实例名 → 完整配置，`App` 拿它建适配器）与
+ * `accounts`（扁平账号表，`adapterId` 指向实例名）。校验错误随返回值一起给出。
  *
  * @param {any} config 原始配置（尚未归一）
  * @returns {{ instances: Record<string, any>, accounts: any[], errors: string[] }}
  */
 export function expand(config) {
-    const defaults = isPlainObject(config?.adapters) ? config.adapters : {};
+    const defaults = isRecord(config?.adapters) ? config.adapters : {};
     /** @type {Record<string, any>} */
     const instances = {};
     /** @type {any[]} */
@@ -122,7 +106,7 @@ export function expand(config) {
     const entries = Array.isArray(config?.accounts) ? config.accounts : [];
     for (const [index, entry] of entries.entries()) {
         const at = `accounts[${index}]`;
-        if (!isPlainObject(entry)) {
+        if (!isRecord(entry)) {
             errors.push(`${at} 必须是对象`);
             continue;
         }
@@ -159,9 +143,7 @@ export function expand(config) {
         // 多账号只在平台一致时继承
         if (instance.platform === undefined) {
             const platforms = new Set(
-                list
-                    .filter((item) => isPlainObject(item) && typeof item.platform === 'string')
-                    .map((item) => item.platform)
+                list.filter((item) => isRecord(item) && typeof item.platform === 'string').map((item) => item.platform)
             );
             if (platforms.size === 1) instance.platform = [...platforms][0];
         }
@@ -176,7 +158,7 @@ export function expand(config) {
 
         for (const [position, account] of list.entries()) {
             const where = `${at}.accounts[${position}]`;
-            if (!isPlainObject(account)) {
+            if (!isRecord(account)) {
                 errors.push(`${where} 必须是对象`);
                 continue;
             }
@@ -197,8 +179,8 @@ export function expand(config) {
                 id: typeof account.id === 'string' && account.id ? account.id : accountIdOf(platform, userId),
                 self: { platform, user_id: String(userId) },
                 adapterId: name,
-                features: isPlainObject(account.features) ? account.features : {},
-                limits: isPlainObject(account.limits) ? account.limits : {},
+                features: isRecord(account.features) ? account.features : {},
+                limits: isRecord(account.limits) ? account.limits : {},
                 // 账号自己写了 owner 就用它（包括空数组），没写才继承实例级
                 owner: normalizeOwners(account.owner === undefined ? instance.owner : account.owner),
             });
@@ -217,14 +199,14 @@ export function expand(config) {
  */
 export function collectErrors(config) {
     const errors = [];
-    if (!isPlainObject(config)) return ['配置根节点必须是对象'];
+    if (!isRecord(config)) return ['配置根节点必须是对象'];
 
     const kernel = config.kernel ?? {};
-    if (!isPlainObject(kernel)) errors.push('kernel 必须是对象');
+    if (!isRecord(kernel)) errors.push('kernel 必须是对象');
 
-    if (isPlainObject(kernel) && kernel.cache !== undefined) {
+    if (isRecord(kernel) && kernel.cache !== undefined) {
         const cache = kernel.cache;
-        if (!isPlainObject(cache)) {
+        if (!isRecord(cache)) {
             errors.push('kernel.cache 必须是对象');
         } else {
             for (const key of ['max_mb', 'max_file_mb', 'timeout']) {
@@ -239,9 +221,9 @@ export function collectErrors(config) {
     }
 
     const adapters = config.adapters ?? {};
-    if (isPlainObject(adapters)) {
+    if (isRecord(adapters)) {
         for (const [type, defaults] of Object.entries(adapters)) {
-            if (!isPlainObject(defaults)) {
+            if (!isRecord(defaults)) {
                 errors.push(`adapters.${type} 必须是对象`);
                 continue;
             }
@@ -273,12 +255,12 @@ export function collectErrors(config) {
     }
 
     const plugin = config.plugin ?? {};
-    if (!isPlainObject(plugin)) {
+    if (!isRecord(plugin)) {
         errors.push('plugin 必须是对象');
     } else {
         errors.push(...validatePluginPolicy(plugin.defaults, 'plugin.defaults'));
         const perPlugin = plugin.plugins ?? {};
-        if (!isPlainObject(perPlugin)) {
+        if (!isRecord(perPlugin)) {
             errors.push('plugin.plugins 必须是对象');
         } else {
             for (const [id, policy] of Object.entries(perPlugin)) {
@@ -396,7 +378,7 @@ function validateOwners(owner, at) {
  */
 function validatePluginPolicy(policy, at) {
     if (policy === undefined || policy === null) return [];
-    if (!isPlainObject(policy)) return [`${at} 必须是对象`];
+    if (!isRecord(policy)) return [`${at} 必须是对象`];
 
     const errors = [];
     if (policy.enabled !== undefined && typeof policy.enabled !== 'boolean') {

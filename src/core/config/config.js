@@ -6,22 +6,13 @@ import { loadConfig } from './reader.js';
 /**
  * 配置
  *
- * 本文件只做配置目录初始化与读盘编排：启动时补齐用户层（`config/`），
- * 正常只读取用户层，错误时切换到默认层（`resources/config/`），
- * 再调用 `schema.js` 的校验 / 归一。
+ * 只做目录初始化与读盘编排：启动时补齐用户层（`config/`），
+ * 正常只读用户层，出错时回退到 `resources/config/`，再交给 `schema.js` 校验与归一。
  *
- * 单例：进程内只读一次盘，`load()` 之后的访问都走缓存。
- * 目录来自 `shared/paths.js` 的常量，配置对象里不含任何路径。
- *
- * 每个模块一个文件（见 `config/modules.js`）：`kernel.yaml` / `accounts.yaml` / `plugin.yaml`。
- *
- * 适配器配置分两层：
- * - `adapters/<type>.yaml`：某一类适配器的启动参数默认值，文件名即适配器类型
- * - `accounts.yaml`：实例 + 账号的唯一声明处，实例配置 = 类型默认值 ⊕ 实例写的字段
- *
+ * 单例：进程内只读一次盘，`load()` 之后都走缓存。
+ * 每个模块一个文件（`kernel.yaml` / `accounts.yaml` / `plugin.yaml`）；
+ * 适配器默认值在 `adapters/<type>.yaml`，实例与账号统一在 `accounts.yaml`。
  * 合并规则：对象深合并、列表整体替换。
- *
- * 归一后的形状：`kernel` / `instances` / `accounts` / `plugin` / `sources`。
  */
 export class Config {
     /** @type {Record<string, string | undefined>} */

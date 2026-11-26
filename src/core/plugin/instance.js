@@ -46,4 +46,31 @@ export class PluginInstance {
     get id() {
         return this.manifest.id;
     }
+
+    /**
+     * 可安全外发的快照
+     *
+     * 不含 `host` / `retryTimer` 等运行时对象，也不含磁盘路径。
+     * 列表、单查、动作响应共用这一份形状。
+     */
+    summary() {
+        const manifest = this.manifest;
+        return {
+            id: this.id,
+            name: manifest.name,
+            title: manifest.title ?? '',
+            titles: manifest.titles ?? [],
+            version: manifest.version,
+            description: manifest.description,
+            author: manifest.author,
+            state: this.state,
+            running: this.state === PluginState.ACTIVE || this.state === PluginState.STARTED,
+            paused: this.state === PluginState.PAUSED,
+            generation: this.generation,
+            retries: this.retries,
+            provides: manifest.provides ?? [],
+            inject: manifest.inject ?? [],
+            error: this.error,
+        };
+    }
 }

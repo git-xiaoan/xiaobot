@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { whenIdle, updateFrame, updatePlugins } from '../../src/command/kernel.js';
+import { updateFrame } from '../../src/command/builtin/update.js';
+import { updatePlugins } from '../../src/command/builtin/plugin.js';
+import { whenIdle } from '../../src/command/job.js';
 
 /** 收集回复的假会话 */
 function fakeSession() {
@@ -105,7 +107,7 @@ test('框架更新：pm2 模式拉起助手后主进程保持运行', async (t) 
 
     assert.deepEqual(received, { prev: 'abc1234', commits: 3 }, '把回滚目标交给助手');
     assert.equal(exited, false, 'pm2 模式下由助手接管重启，主进程不退出');
-    assert.deepEqual(session.replies, ['正在检查框架更新…', '框架有 3 个提交待更新（main），即将重启更新…']);
+    assert.deepEqual(session.replies, ['正在检查框架更新…', '框架有 3 个提交待更新（main），即将重启']);
 });
 
 test('框架更新：proc 模式拉起助手后让出进程', async (t) => {
@@ -124,7 +126,7 @@ test('框架更新：proc 模式拉起助手后让出进程', async (t) => {
     await whenIdle();
 
     assert.match(reason, /更新助手接管/, '没有守护方时必须让出进程，助手才能拉起新进程');
-    assert.deepEqual(session.replies, ['正在检查框架更新…', '框架有 3 个提交待更新（main），即将重启更新…']);
+    assert.deepEqual(session.replies, ['正在检查框架更新…', '框架有 3 个提交待更新（main），即将重启']);
 });
 
 test('框架更新：proc 模式下没有退出实现时明确提示', async (t) => {
@@ -168,7 +170,7 @@ test('框架更新：上一轮助手还在跑时拒绝重复触发', async (t) =
     assert.equal(checkCalls, 0, '已知有更新在跑时不应再探测（会白跑一趟 git fetch）');
     assert.equal(started, 0, '不能拉起第二个助手');
     assert.equal(session.replies.length, 1);
-    assert.match(session.replies[0], /更新正在进行中/);
+    assert.match(session.replies[0], /更新进行中/);
 });
 
 test('框架更新：并发时第二次被拒', async (t) => {
@@ -193,9 +195,38 @@ test('框架更新：并发时第二次被拒', async (t) => {
 
     // 回执现在在 background 里异步写，不能再断言「最后一条」
     assert.ok(
-        session.replies.some((line) => /更新正在进行中/.test(line)),
+        session.replies.some((line) => /更新进行中/.test(line)),
         `应拒绝并发触发，实际回复：${JSON.stringify(session.replies)}`
     );
+});
+
+test('框架更新：被磁盘状态拒绝后不把进程内锁泄漏下去', async (t) => {
+    t.after(() => whenIdle());
+
+    // 第一次：状态文件显示助手在跑，本次被拒
+    const blocked = fakeSession();
+    await updateFrame(blocked, {
+        updating: () => true,
+        check: async () => {
+            throw new Error('不应探测');
+        },
+    });
+    assert.match(blocked.replies[0], /更新进行中/);
+
+    // 第二次：状态文件已清空，应当能正常探测
+    const session = fakeSession();
+    let checkCalls = 0;
+    await updateFrame(session, {
+        ...idle(),
+        check: async () => {
+            checkCalls += 1;
+            return { ok: true, changed: false, summary: '已是最新' };
+        },
+    });
+    await whenIdle();
+
+    assert.equal(checkCalls, 1, '锁被上次拒绝泄漏的话这里会再次被拒');
+    assert.match(session.replies.at(-1), /已是最新/);
 });
 
 test('插件更新：单个插件拉取成功后重载', async (t) => {
@@ -318,7 +349,7 @@ test('插件更新：未知插件直接拒绝', async () => {
         failed: [],
     }));
 
-    assert.deepEqual(session.replies, ['没有这个插件：missing']);
+    assert.deepEqual(session.replies, ['插件不存在：missing']);
 });
 
 test('插件更新：没有插件时给出提示', async () => {
@@ -331,5 +362,5 @@ test('插件更新：没有插件时给出提示', async () => {
         failed: [],
     }));
 
-    assert.deepEqual(session.replies, ['没有已发现的插件']);
+    assert.deepEqual(session.replies, ['未发现任何插件']);
 });

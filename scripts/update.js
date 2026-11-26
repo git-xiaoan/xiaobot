@@ -25,6 +25,7 @@
  * - `--prev <sha>`   更新前的提交，回滚用
  * - `--mode pm2|proc` 谁负责把服务拉起来
  * - `--target <id>`  pm2 模式下是 pm_id；proc 模式下是旧进程 PID
+ * - `--skip-pull <true>` 跳过拉取，只重启（`/restart` 用）
  * - `--health-timeout <ms>` 就绪判定超时（默认 90000，测试可调小）
  * - `--root <dir>`   项目根（省略时取本脚本的上一级，供沙盒测试注入）
  */
@@ -214,6 +215,7 @@ async function main() {
     const prev = args.prev && args.prev !== 'unknown' ? args.prev : '';
     const mode = args.mode === 'pm2' ? 'pm2' : 'proc';
     const target = args.target ?? '';
+    const skipPull = args['skip-pull'] === true || args['skip-pull'] === 'true';
 
     if (args.root) ROOT = path.resolve(args.root);
     LOG_FILE = path.join(ROOT, 'data', 'logs', 'update.log');
@@ -231,7 +233,7 @@ async function main() {
         if (!gone) log(`旧进程 ${target} 在 ${EXIT_TIMEOUT_MS}ms 内未退出，继续执行（单实例锁会兜底）`);
     }
 
-    const pulled = await pull(ROOT);
+    const pulled = skipPull ? { ok: true, changed: true, before: '', after: '', commits: 0 } : await pull(ROOT);
     if (!pulled.ok) {
         log(`拉取失败：${pulled.reason}${pulled.detail ? `（${pulled.detail}）` : ''}`);
         state.result = 'pull-failed';
@@ -262,10 +264,11 @@ async function main() {
         return;
     }
 
-    log(`已拉取 ${pulled.before} → ${pulled.after}（${pulled.commits} 个提交）`);
+    log(skipPull ? '重启模式：跳过拉取' : `已拉取 ${pulled.before} → ${pulled.after}（${pulled.commits} 个提交）`);
     state.before = pulled.before;
     state.after = pulled.after;
     state.commits = pulled.commits;
+    state.skipPull = skipPull;
 
     // 重启前记下旧进程的身份：
     // proc 模式下就是传进来的旧 PID；pm2 模式拿不到 PID，改用旧就绪标记里的那个。

@@ -99,7 +99,7 @@ export class CommandRegistry {
                 if (!session.account.isOwner(event.user_id)) {
                     const who = `${session.account.id} / ${event.self?.platform ?? '?'}:${event.user_id ?? '?'}`;
                     logger.warn(`${who} 不是该账号的主人，拒绝 /${parsed.name}`);
-                    await session.reply('无权限：该指令仅限本账号的主人');
+                    await session.reply('无权限：仅限本账号主人');
                     return;
                 }
 

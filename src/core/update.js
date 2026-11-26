@@ -90,7 +90,9 @@ export async function checkFrame(options = {}) {
  * pm2 模式下把 `pm_id` 交给助手，让它用 `pm2 restart` 走守护方的优雅重启；
  * 否则助手自己 spawn 新进程。
  *
- * @param {{ prev?: string, commits?: number }} [options]
+ * `skipPull` 用于 `/restart`：跳过拉取，只重启与就绪校验。
+ *
+ * @param {{ prev?: string, commits?: number, skipPull?: boolean }} [options]
  * @returns {{ mode: 'pm2' | 'proc', pid: number | null }}
  */
 export function startUpdater(options = {}) {
@@ -99,6 +101,7 @@ export function startUpdater(options = {}) {
     const target = mode === 'pm2' ? String(pmId) : String(process.pid);
 
     const args = [HELPER, '--prev', options.prev || 'unknown', '--mode', mode, '--target', target];
+    if (options.skipPull) args.push('--skip-pull', 'true');
 
     const child = spawn(process.execPath, args, {
         cwd: ROOT,
@@ -108,7 +111,8 @@ export function startUpdater(options = {}) {
     });
     child.unref();
 
-    logger.info(`已拉起更新助手（PID ${child.pid}，mode=${mode}，${options.commits ?? 0} 个提交待更新）`);
+    const action = options.skipPull ? '重启助手' : '更新助手';
+    logger.info(`已拉起${action}（PID ${child.pid}，mode=${mode}，${options.commits ?? 0} 个提交待更新）`);
     return { mode, pid: child.pid ?? null };
 }
 

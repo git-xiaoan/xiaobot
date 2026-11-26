@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { EventBus } from '../../src/event/bus.js';
 import { CommandRegistry } from '../../src/command/registry.js';
 import { registerKernelCommands } from '../../src/command/kernel.js';
+import { restart } from '../../src/command/builtin/system.js';
 import { AccountManager } from '../../src/core/account/manager.js';
 import { collectErrors, normalize } from '../../src/core/config/schema.js';
 
@@ -39,6 +40,7 @@ function fakeApp({ plugins = {}, sent = [], accounts } = {}) {
 
     return {
         accounts: manager,
+        adapters: new Map([['mock', {}]]),
         dispatcher: {
             call: async ({ params }) => {
                 sent.push(params);
@@ -198,7 +200,7 @@ test('/plugin restart 走 reload', async () => {
 
     const first = await say('/plugin restart example');
     assert.deepEqual(records, ['reload:example']);
-    assert.match(textOf(first.sent[0]), /example -> active/);
+    assert.match(textOf(first.sent[0]), /example → active/);
 
     await say('/plugin enable other');
     await say('/plugin disable other');
@@ -216,8 +218,9 @@ test('/plugin 未知子命令返回帮助', async () => {
     const { say, sent } = await setup();
     await say('/plugin whatever');
     const text = textOf(sent[0]);
-    assert.match(text, /内核指令/);
+    assert.match(text, /插件指令/);
     assert.match(text, /\/plugin restart/);
+    assert.match(text, /\/plugin update/);
 });
 
 test('/plugin info 输出单个插件详情', async () => {
@@ -228,10 +231,62 @@ test('/plugin info 输出单个插件详情', async () => {
     assert.match(text, /标识 示例/);
 });
 
-test('未知插件报错被回给发起者', async () => {
+test('未知插件统一回「插件不存在」，不落到执行失败', async () => {
     const { say, sent } = await setup();
     await say('/plugin restart missing');
-    assert.match(textOf(sent[0]), /执行失败：/);
+    assert.match(textOf(sent[0]), /插件不存在：missing/);
+});
+
+// ── /status 与 /help ──────────────────────────────────────
+
+test('/status 输出框架版本、内存与运行对象', async () => {
+    const { say, sent } = await setup();
+    await say('/status');
+
+    const text = textOf(sent[0]);
+    assert.match(text, /xiaobot v/, '应含框架版本');
+    assert.match(text, new RegExp(`node ${process.version.replace(/\./g, '\\.')}`), '应含 node 版本');
+    assert.match(text, /CPU/, '应含 CPU');
+    assert.match(text, /内存/, '应含内存');
+    assert.match(text, /运行 .*·  PID/, '应含运行时长与 PID');
+    assert.match(text, /适配器 1 个/, '应从 app.adapters 取实例数');
+    assert.match(text, /账号 \d+\/1 在线/, '应统计在线账号');
+    assert.match(text, /插件 2 个（运行 1 · 失败 0）/, '应统计插件状态');
+});
+
+test('/help 覆盖全部已注册指令', async () => {
+    const { say, sent } = await setup();
+    await say('/help');
+
+    const text = textOf(sent[0]);
+    for (const name of ['/status', '/restart', '/plugin', '/update', '/help']) {
+        assert.match(text, new RegExp(name.replace('/', '\\/')), `帮助里应列出 ${name}`);
+    }
+});
+
+test('/restart 在无可重启能力时给出提示', async () => {
+    // 单测进程里没有安装 lifecycle.teardown，proc 模式应判为不支持
+    const { say, sent } = await setup();
+    await say('/restart');
+
+    assert.match(textOf(sent[0]), /不支持自动重启|正在重启框架/);
+});
+
+test('/restart 在框架更新进行中拒绝，不拉起第二个助手', async () => {
+    const session = { replies: [], reply: async (msg) => session.replies.push(msg) };
+    let started = 0;
+
+    await restart(session, {
+        updating: () => true,
+        start: () => {
+            started += 1;
+            return { mode: 'proc' };
+        },
+    });
+
+    assert.equal(started, 0, '更新中不应拉起重启助手');
+    assert.equal(session.replies.length, 1);
+    assert.match(session.replies[0], /更新进行中/);
 });
 
 test('owner 跟着账号走：归一化去空去重，非法写法被拒绝', () => {

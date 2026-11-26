@@ -1,9 +1,25 @@
 apps:
   - name: xiaobot
     script: ./index.js
-    args: pm2
-    max_memory_restart: 512M
+
+    # 崩溃与异常退出一律自动拉起；进程内不再自建守护循环
+    autorestart: true
+
+    # 连续不稳定重启的判定窗口：进程曾存活超过 min_uptime 才算「起来过」，
+    # 计数才会清零。框架启动约 2 秒，这里必须明显大于它，
+    # 否则坏版本在 1.5 秒内崩掉会被当成「起来过」，max_restarts 永不生效、无限重试
+    min_uptime: 15000
+    # 稳定窗口内允许的重启次数上限；超限后 pm2 置为 errored 并停止重试
+    max_restarts: 10
+
+    # 两次重启的固定下限，配合下面的指数退避控制总频率
+    restart_delay: 4000
+    # 指数退避的起始值：崩溃越频繁，间隔按倍率拉长
     exp_backoff_restart_delay: 1000
+
+    # 内存超限直接重启，防止长期运行的内存泄漏把机器吃满
+    max_memory_restart: 512M
+
     # pm2 停止/重启进程的等待时间，需大于插件退出清理的耗时，
     # 否则进程会被 SIGKILL 强杀，插件持有的子进程（如浏览器）将成为孤儿
     kill_timeout: 10000

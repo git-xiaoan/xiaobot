@@ -34,6 +34,7 @@ import {
 } from 'node:fs';
 import path from 'node:path';
 import { ROOT } from './paths.js';
+import { samePath } from './util.js';
 import { logger } from './logger/logger.js';
 
 /** 等旧进程退出的总时长（毫秒）；与 pm2 的 kill_timeout 对齐 */
@@ -159,9 +160,12 @@ export class Instance {
      * @returns {number[]}
      */
     #liveOthers() {
-        return this.#read()
-            .filter((entry) => entry.root === ROOT && entry.pid !== process.pid && isAlive(entry.pid))
-            .map((entry) => entry.pid);
+        return (
+            this.#read()
+                // `samePath` 对空值一律判不等：缺 root 字段的条目不会被误当成本项目
+                .filter((entry) => samePath(entry.root, ROOT) && entry.pid !== process.pid && isAlive(entry.pid))
+                .map((entry) => entry.pid)
+        );
     }
 
     /**

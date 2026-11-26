@@ -1,3 +1,4 @@
+import path from 'node:path';
 import { ulid } from 'ulid';
 import { ActionError } from './errors.js';
 import { RetCode } from './retcode.js';
@@ -83,4 +84,32 @@ export function describeScope(source, options = {}) {
     if (source?.group_id) return `群 ${source.group_id}`;
     const userId = source?.user_id;
     return options.includeUser !== false && userId ? `私聊 ${userId}` : '私聊';
+}
+
+/**
+ * 归一化路径，供比较使用
+ *
+ * Windows 下同一路径的盘符大小写、分隔符都可能不同（`D:\` 与 `d:/`），
+ * 工具输出（如 git）习惯用正斜杠，而 node 的 `path` 用反斜杠。
+ * @param {string} value 绝对路径
+ * @returns {string}
+ */
+function normalizePath(value) {
+    const abs = path.resolve(value).split(path.sep).join('/');
+    return process.platform === 'win32' ? abs.toLowerCase() : abs;
+}
+
+/**
+ * 两个路径是否指向同一位置
+ *
+ * 只用于比较**绝对路径**（相对路径会按 `process.cwd()` 解析，结果随调用位置变化）。
+ * 空值一律判不等：`path.resolve('')` 会得到 cwd，不拦住就会把空字段当成当前项目。
+ *
+ * @param {string} a
+ * @param {string} b
+ * @returns {boolean}
+ */
+export function samePath(a, b) {
+    if (typeof a !== 'string' || typeof b !== 'string' || !a.trim() || !b.trim()) return false;
+    return normalizePath(a) === normalizePath(b);
 }

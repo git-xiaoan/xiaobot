@@ -78,6 +78,26 @@ test('PID 已不存在时直接接管', async (t) => {
     assert.deepEqual(result.killed, []);
 });
 
+test('缺少 root 字段的条目不会被误当成本项目', async (t) => {
+    const dir = await makeTempDir('lock-');
+    const file = path.join(dir, 'xiaobot.pid');
+    const sleeper = spawnSleeper();
+    t.after(() => {
+        if (sleeper.exitCode === null) sleeper.kill();
+    });
+    await settle();
+
+    // 空 root 若被 path.resolve('') 解析成 cwd，就会在项目根下判成「自己人」
+    writeFileSync(file, JSON.stringify([{ pid: sleeper.pid, root: '' }]));
+
+    const lock = new Instance(file);
+    t.after(() => lock.release());
+    const result = await lock.acquire();
+
+    assert.deepEqual(result.killed, [], 'root 为空不能当成自己的旧实例');
+    assert.equal(sleeper.exitCode, null, '该进程必须仍然存活（绝不误杀）');
+});
+
 test('列表里的多个旧实例会被全部终止', async (t) => {
     const dir = await makeTempDir('lock-');
     const file = path.join(dir, 'xiaobot.pid');

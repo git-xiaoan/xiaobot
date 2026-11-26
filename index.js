@@ -6,6 +6,8 @@ import { AdapterRegistry } from './src/core/adapter/registry.js';
 import { registerBuiltinAdapters } from './src/adapters/index.js';
 import { App } from './src/app.js';
 import { Instance } from './src/shared/instance.js';
+import { clearReady, markReady } from './src/shared/ready.js';
+import { exit, install } from './src/shared/lifecycle.js';
 
 // 读配置：默认层 + 用户层合并、校验，失败时回退默认值
 await config.load();
@@ -24,47 +26,30 @@ const registry = registerBuiltinAdapters(new AdapterRegistry());
 // 启动日志顺序：配置 → 适配器实例 → 适配器连接 → 启动完毕 → 插件加载 → 插件启动
 const app = new App({ config, registry });
 
-// 启动：先装框架与适配器，最后加载插件；失败即非 0 退出
-try {
-    await app.start();
-} catch (error) {
-    logger.error(`启动失败: ${error instanceof Error ? error.message : error}`);
-    instance.release();
-    await logmanager.close();
-    process.exit(1);
-}
-
-// 等待退出信号：先停业务，再关日志
-await waitForShutdown(async () => {
+// 退出时做什么只有入口知道：先停业务，再释放单实例锁，最后关日志。
+// 顺序不能反 —— 锁释放晚了，新进程启动时会把本进程当成同类实例去清理。
+install(async () => {
     await app.stop();
     instance.release();
     await logmanager.close();
 });
 
-/**
- * 等待退出信号
- *
- * 收到 SIGINT / SIGTERM 后执行一次 `cleanup` 并退出。
- *
- * @param {() => Promise<void>} cleanup
- */
-async function waitForShutdown(cleanup) {
-    let running = false; // 只清理一次
-    const shutdown = async (signal) => {
-        if (running) return;
-        running = true;
-        logger.info(`收到 ${signal}，正在退出…`);
-        try {
-            await cleanup();
-        } finally {
-            process.exit(0);
-        }
-    };
-
-    for (const signal of ['SIGINT', 'SIGTERM']) {
-        process.on(signal, () => void shutdown(signal));
-    }
-
-    // 保持事件循环不退出，真正的退出由信号处理器负责
-    await new Promise(() => {});
+// 信号处理器在启动之前就注册：启动期内按 Ctrl+C 同样要走完整清理，
+// 否则适配器与插件线程不会被断开，单实例锁也留在磁盘上
+for (const signal of ['SIGINT', 'SIGTERM']) {
+    process.on(signal, () => void exit(`收到 ${signal}，正在退出…`));
 }
+
+// 启动：先装框架与适配器，最后加载插件；失败即非 0 退出
+try {
+    await app.start();
+    // 就绪标记：更新助手据此判断新进程「真的起来了」，而不是只看进程还活着
+    markReady({ version: app.version });
+} catch (error) {
+    logger.error(`启动失败: ${error instanceof Error ? error.message : error}`);
+    clearReady();
+    await exit('启动失败，正在退出', 1);
+}
+
+// 保持事件循环不退出，真正的退出由信号处理器负责
+await new Promise(() => {});

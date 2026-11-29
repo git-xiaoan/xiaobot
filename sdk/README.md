@@ -114,6 +114,34 @@ export default class Example extends Plugin {
 
 模块可以声明 `onLoad`、`onStart`、`onPause`、`onResume`、`onStop`。模块按 `apps` 顺序启动，停止时按逆序执行；插件类钩子在模块钩子之后执行。
 
+### 一次导入整个目录
+
+一个文件一个模块时不用逐个 `import` 再拼数组：`loadModules` 收齐目录下所有
+模块的 `default` 导出。加文件、删文件都不必回来改入口。
+
+```js
+import { Plugin, loadModules } from 'xiaobot/sdk';
+
+const apps = await loadModules('./apps', { base: import.meta.url });
+
+export default class Example extends Plugin {
+    constructor() {
+        super({ title: '示例插件', apps });
+    }
+}
+```
+
+| 选项 | 说明 |
+| --- | --- |
+| `base` | 解析相对路径的基准，通常传 `import.meta.url`；`dir` 用相对路径时必填 |
+| `recursive` | 是否递归子目录，默认 `true` |
+| `filter` | `(file) => boolean`，返回 `false` 的文件跳过；参数是模块绝对路径 |
+
+顺序是路径字典序（只为确定性）。真正决定规则执行先后的是各模块自己声明的
+`priority`，与导入顺序无关。
+
+缺 `default` 或目录下一个模块都没有时直接抛错，不静默跳过。
+
 ## 3. 生命周期与资源
 
 可选钩子：

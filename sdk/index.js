@@ -39,6 +39,12 @@ export { logger } from '../src/shared/logger/logger.js';
 export { newId, withTimeout, messageOf, truncate, nowSeconds } from '../src/shared/util.js';
 export { Semaphore } from '../src/shared/semaphore.js';
 
+// ── 目录批量导入 ────────────────────────────────────────────
+// 「一个文件一个对象」的目录（`apps/` 之类）不用回入口逐个 import：
+// `loadModules('./apps', { base: import.meta.url })`
+
+export { loadModules } from './load.js';
+
 // ── 动作响应与错误 ──────────────────────────────────────────
 
 export { ok, fail } from '../src/action/response.js';

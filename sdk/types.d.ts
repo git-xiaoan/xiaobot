@@ -537,8 +537,8 @@ export interface PluginSpec {
      * 纯对象，不实例化、没有独立生命周期：把规则 / 处理器 / 定时任务按功能
      * 分组塞进来即可。规则的处理函数既能是类方法，也能来自模块的 `handlers`。
      *
-     * 插件包 `apps/` 目录下的模块由框架自动扫描并追加到这里，
-     * 实际生效的是「显式声明的模块 + `apps/` 目录发现的模块」。
+     * 想「一个文件一个模块」时用 `loadModules` 一次收齐：
+     * `apps: await loadModules('./apps', { base: import.meta.url })`。
      */
     apps?: PluginApp[];
     rule?: RuleSpec[];
@@ -591,3 +591,31 @@ export interface ConfigDeclaration {
     /** 目标文件名，如 `'api.yaml'`；不可为绝对路径或包含 `..` */
     target: string;
 }
+
+// ── 目录批量导入 ─────────────────────────────────────────────
+
+/**
+ * 批量导入目录下的 ESM 模块，返回各模块的 `default` 导出
+ *
+ * 「一个文件一个对象」的目录用它一行收齐，新增文件不必回入口改清单。
+ * 顺序是路径字典序（仅为确定性）；真正决定执行先后的是模块自己声明的
+ * `priority`，与导入顺序无关。
+ *
+ * 缺 `default` 或目录下一个模块都没有时直接抛错，不静默跳过。
+ * 目录里确实有不该导入的文件时用 `filter` 排除。
+ *
+ * ```js
+ * const apps = await loadModules<PluginApp>('./apps', { base: import.meta.url });
+ * ```
+ */
+export function loadModules<T = PluginApp>(
+    dir: string | URL,
+    options?: {
+        /** 解析相对 `dir` 的基准，通常是 `import.meta.url`；给相对路径时必填 */
+        base?: string | URL;
+        /** 是否递归子目录，默认 `true` */
+        recursive?: boolean;
+        /** 返回 `false` 的文件跳过；参数是模块绝对路径 */
+        filter?: (file: string) => boolean;
+    },
+): Promise<T[]>;

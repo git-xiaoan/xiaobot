@@ -30,7 +30,7 @@ pnpm install
 前台启动：
 
 ```bash
-pnpm app
+pnpm run app
 ```
 
 也可以使用：
@@ -44,19 +44,21 @@ node .
 ### 常用命令
 
 ```bash
-pnpm start          # 使用 PM2 后台启动
-pnpm stop           # 停止 PM2 进程
-pnpm restart        # 重启 PM2 进程
-pnpm status         # 查看 PM2 状态
-pnpm log            # 查看 PM2 日志
+pnpm run start      # 使用 PM2 后台启动
+pnpm run stop       # 停止 PM2 进程
+pnpm run restart    # 重启 PM2 进程
+pnpm run status     # 查看 PM2 状态
+pnpm run log        # 查看 PM2 日志
 
-pnpm test           # 单元测试
-pnpm test:contract  # 适配器契约测试
-pnpm test:e2e       # 端到端测试
-pnpm test:all       # 全部测试
-pnpm lint           # 代码检查
-pnpm format         # 格式化代码
+pnpm run test           # 单元测试
+pnpm run test:contract  # 适配器契约测试
+pnpm run test:e2e       # 端到端测试
+pnpm run test:all       # 全部测试
+pnpm run lint           # 代码检查
+pnpm run format         # 格式化代码
 ```
+
+> 全部脚本都要带 `run`。`pnpm restart` / `pnpm stop` / `pnpm start` 这类写法会命中 pnpm 的内置命令：`restart` 在无同名脚本时会依次执行 `stop`、`restart`、`start` 三件事，`start` / `stop` 的语义也不由本仓库决定。
 
 ## 3. 插件开发
 

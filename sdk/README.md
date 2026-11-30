@@ -325,7 +325,11 @@ this.timers.cron('0 0 8 * * *', 'morning', '早安播报');
 
 ### HTML/图片渲染
 
-渲染依赖系统中的 Chrome、Chromium 或 Edge，可通过 `SHOTIUM_BROWSER` 指定路径：
+渲染引擎是 `@shotkit/shotium`：裁掉 V8 的 Chromium 内核（Blink 布局 + Skia 光栅化 + 字体与图片解码 + 网络栈），以 Node-API 直接跑在本进程里。
+
+- **不需要系统安装 Chrome / Chromium / Edge**，平台二进制随 npm 可选依赖自动安装
+- 没有浏览器进程、没有 CDP 往返，单张几毫秒
+- **模板里的 `<script>` 不会执行**：只能渲染服务端已填好数据的静态 HTML（数据用下方模板语法在 Node 侧展开）
 
 ```js
 const png = await this.render.template('html/help', { title: '帮助' });
@@ -334,6 +338,10 @@ const image = await this.render.html('<h1>hello</h1>');
 ```
 
 模板放在插件包的 `resources/` 下，支持 `render.template`、`render.markup`、`render.html` 和 `render.file`。
+
+可选参数（`render.html` 的第二个、`template` / `file` 的第三个参数）：`width`、`deviceScaleFactor`、`type`（`png` / `jpeg`）、`quality`、`timeout`、`baseUrl`。截图总是整页，按实际内容高度出图，短内容不会留一块背景。
+
+若渲染抛错且提示找不到二进制，检查本平台的可选依赖是否装上（`@shotkit/shotium-<平台>-<架构>`）；渲染不可用不会阻止插件启动。
 
 ### 跨插件服务
 

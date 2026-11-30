@@ -1,398 +1,207 @@
+/**
+ * shotium：HTML → 图片
+ *
+ * 引擎是 `@shotkit/shotium`：裁掉 V8 的 Chromium 内核，以 Node-API 跑在本进程里。
+ * 不启浏览器进程、不依赖系统 Chrome；代价是模板里的 `<script>` 不执行。
+ *
+ * @module runtime/shotium
+ */
+
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { launchBrowser } from './browser.js';
 import { ShotiumError } from './errors.js';
 import { renderFile as renderTemplateFile } from './template.js';
 
 /**
- * shotium：HTML → 图片
+ * 引擎模块（只加载一次）
  *
- * 框架级渲染能力，插件发图（设置面板、统计报表、帮助文档）时不必各装一套 puppeteer。
- * 不加新依赖：用 CDP 协议（复用已有的 `ws`）驱动系统浏览器。
- * 一个浏览器进程 + 每次渲染一个标签页，空闲自动退出，不白占内存。
+ * 按需动态引入：平台二进制是可选依赖，顶层 import 缺失会连带整个 SDK 加载失败。
  */
+let enginePromise = null;
 
-/** 默认渲染参数 */
-const DEFAULTS = Object.freeze({
+function engine() {
+    enginePromise ??= import('@shotkit/shotium')
+        .then((mod) => mod.default ?? mod)
+        .catch((error) => {
+            enginePromise = null;
+            throw new ShotiumError(
+                `无法加载 @shotkit/shotium：${error.message}\n` +
+                    '请执行 pnpm add @shotkit/shotium，并确认已装上本平台的二进制包' +
+                    '（@shotkit/shotium-<平台>-<架构>）。',
+                { cause: error }
+            );
+        });
+    return enginePromise;
+}
+
+/** 默认渲染参数（deviceScaleFactor 2 = 二倍图） */
+const DEFAULTS = {
     width: 800,
-    height: 600,
     deviceScaleFactor: 2,
-    fullPage: true,
     type: 'png',
-    quality: undefined,
-    transparent: false,
+    quality: 90,
     timeout: 20_000,
-    waitFor: null,
-    waitTimeout: 3_000,
     baseUrl: null,
-});
+};
+
+/** 整页高度上限 */
+const MAX_PAGE_HEIGHT = 20_000;
 
 export class Shotium {
-    /** @type {ReturnType<typeof launchBrowser> extends Promise<infer T> ? T : never | null} */
-    #browser = null;
-    /** @type {Promise<any> | null} 正在启动的浏览器（并发渲染共用一次启动） */
-    #starting = null;
-    #idleTimer = null;
-    #active = 0;
-    /** @type {Promise<void>} 串行释放 */
-    #closing = Promise.resolve();
+    /** @type {any | null} 已启动的引擎模块 */
+    #engine = null;
 
-    /**
-     * @param {{ browserPath?: string, idleTimeout?: number, concurrency?: number, launchTimeout?: number }} [options]
-     *   `idleTimeout` 空闲多久后关闭浏览器（毫秒，0 = 不自动关闭）
-     *   `concurrency` 同时渲染的标签页上限
-     */
-    constructor(options = {}) {
-        this.options = {
-            browserPath: options.browserPath ?? null,
-            idleTimeout: options.idleTimeout ?? 60_000,
-            concurrency: Math.max(1, options.concurrency ?? 2),
-            launchTimeout: options.launchTimeout ?? 20_000,
-        };
-        /** @type {Array<() => void>} 等待并发空位的队列 */
-        this.#waiters = [];
-    }
-
-    /** @type {Array<() => void>} */
-    #waiters;
-
-    /** 浏览器是否已就绪 */
+    /** 引擎是否已就绪 */
     get ready() {
-        return Boolean(this.#browser?.connection?.connected);
+        return this.#engine !== null;
     }
 
     /**
-     * 渲染一段 HTML
+     * 渲染 HTML
      * @param {string} html
      * @param {ShotiumOptions} [options]
      * @returns {Promise<Buffer>}
      */
     async renderHtml(html, options = {}) {
         if (typeof html !== 'string') throw new ShotiumError('renderHtml 需要 HTML 字符串');
-        const settings = normalizeOptions(options);
+        const settings = normalize(options);
 
-        // 相对路径资源（css / 字体）需要落脚点：没有 baseUrl 时临时文件放在系统临时目录，
-        // 由调用方通过 baseUrl 指定资源根目录时再注入 <base>
-        const dir = await mkdtemp(path.join(tmpdir(), 'shotium-page-'));
-        const file = path.join(dir, 'index.html');
+        // 引擎不收 data:，片段也需落脚点解析相对资源，统一写临时文件
+        const dir = await mkdtemp(path.join(tmpdir(), 'shotium-'));
         try {
+            const file = path.join(dir, 'index.html');
             await writeFile(file, asDocument(html, settings.baseUrl), 'utf8');
-            return await this.#renderUrl(pathToFileURL(file).href, settings);
+            return await this.#capture(pathToFileURL(file).href, settings);
         } finally {
             await rm(dir, { recursive: true, force: true }).catch(() => {});
         }
     }
 
-    /**
-     * 渲染一个本地 HTML 文件
-     *
-     * 相对路径的 css / 图片会按文件所在目录解析，因此模板目录可以直接放资源。
-     * @param {string} file
-     * @param {ShotiumOptions} [options]
-     * @returns {Promise<Buffer>}
-     */
+    /** 渲染本地 HTML 文件（相对资源按文件目录解析） */
     async renderFile(file, options = {}) {
-        const settings = normalizeOptions(options);
-        return this.#renderUrl(pathToFileURL(path.resolve(file)).href, settings);
+        return this.#capture(pathToFileURL(path.resolve(file)).href, normalize(options));
     }
 
     /**
-     * 渲染模板
-     *
-     * 模板语法见 `template.js`（art-template 子集）。
-     * @param {string[]} roots 模板根目录，按顺序查找
-     * @param {string} name 相对模板根的路径，扩展名可省略
+     * 渲染模板（语法见 template.js）
+     * @param {string[]} roots 模板根目录
+     * @param {string} name 相对模板根路径，扩展名可省
      * @param {Record<string, any>} [data]
      * @param {ShotiumOptions} [options]
-     * @returns {Promise<Buffer>}
      */
     async renderTemplate(roots, name, data = {}, options = {}) {
         const { html, file } = await renderTemplateFile(roots, name, data);
-        const settings = normalizeOptions({ baseUrl: path.dirname(file), ...options });
-        return this.renderHtml(html, settings);
+        // 模板里的相对资源按模板所在目录解析
+        return this.renderHtml(html, { baseUrl: path.dirname(file), ...options });
     }
 
-    /** 关闭浏览器并清理临时目录 */
+    /** 停止引擎（插件停用时调用） */
     async close() {
-        this.#clearIdle();
-        this.#closing = this.#closing.then(async () => {
-            const browser = this.#browser;
-            this.#browser = null;
-            this.#starting = null;
-            if (browser) await browser.close().catch(() => {});
-        });
-        await this.#closing;
+        const native = this.#engine;
+        if (!native) return;
+        this.#engine = null;
+        await native.stop();
     }
 
     // ── 内部 ────────────────────────────────────────────────
 
-    async #renderUrl(url, settings) {
-        await this.#acquire();
-        this.#clearIdle();
-        this.#active += 1;
+    /** 截一张整页图 */
+    async #capture(url, settings) {
+        const native = await this.#start();
+
+        const base = {
+            file: url,
+            type: settings.type,
+            quality: settings.type === 'jpeg' ? settings.quality : undefined,
+            scale: settings.deviceScaleFactor,
+            // 模板可能引用同目录的 css / 图片
+            allowFileAccess: true,
+            pageGotoParams: { timeout: settings.timeout },
+        };
+
         try {
-            const browser = await this.#ensureBrowser();
-            return await capture(browser.connection, url, settings);
-        } finally {
-            this.#active -= 1;
-            this.#release();
-            this.#scheduleIdle();
-        }
-    }
-
-    async #ensureBrowser() {
-        if (this.ready) return this.#browser;
-        if (this.#starting) return this.#starting;
-
-        this.#starting = launchBrowser({
-            browserPath: this.options.browserPath ?? undefined,
-            timeout: this.options.launchTimeout,
-        })
-            .then((browser) => {
-                this.#browser = browser;
-                this.#starting = null;
-                return browser;
-            })
-            .catch((error) => {
-                this.#starting = null;
-                throw error;
+            // 整页分两趟：fullPage 会把短内容补到视口高度，也会被超宽内容撑开宽度
+            // （body 默认 8px margin 即多出 8px）。先以 1px 视口量真实高度，
+            // 再按「该高度 + 指定宽度」普通截图。测量这趟用 png + scale 1，
+            // 且不带 quality（png 拒绝）。
+            const probe = await native.screenshot({
+                ...base,
+                type: 'png',
+                quality: undefined,
+                scale: 1,
+                fullPage: true,
+                viewport: { width: settings.width, height: 1 },
             });
-
-        return this.#starting;
-    }
-
-    /** 并发闸门：标签页数量上限，超出排队 */
-    #acquire() {
-        if (this.#active < this.options.concurrency) return Promise.resolve();
-        return new Promise((resolve) => this.#waiters.push(resolve));
-    }
-
-    #release() {
-        const next = this.#waiters.shift();
-        if (next) next();
-    }
-
-    #scheduleIdle() {
-        this.#clearIdle();
-        if (!this.options.idleTimeout || this.#active > 0) return;
-        this.#idleTimer = setTimeout(() => {
-            this.#idleTimer = null;
-            if (this.#active === 0) void this.close();
-        }, this.options.idleTimeout);
-        this.#idleTimer.unref?.();
-    }
-
-    #clearIdle() {
-        if (this.#idleTimer) {
-            clearTimeout(this.#idleTimer);
-            this.#idleTimer = null;
+            const height = Math.min(MAX_PAGE_HEIGHT, Math.max(1, pngHeightOf(probe.image)));
+            const out = await native.screenshot({ ...base, viewport: { width: settings.width, height } });
+            return out.image;
+        } catch (error) {
+            if (error instanceof ShotiumError) throw error;
+            throw new ShotiumError(`渲染失败：${error.message}`, { cause: error });
         }
+    }
+
+    /** 启动引擎（幂等）。关闭 HTTP 缓存：模板资源都在本地，开着只会留无用文件 */
+    async #start() {
+        if (this.#engine) return this.#engine;
+        const native = await engine();
+        try {
+            native.start({ cacheDir: null });
+        } catch (error) {
+            throw new ShotiumError(`shotium 引擎启动失败：${error.message}`, { cause: error });
+        }
+        this.#engine = native;
+        return native;
     }
 }
 
 /**
  * @typedef {Object} ShotiumOptions
- * @property {number} [width] 视口宽度（CSS 像素）
- * @property {number} [height] 视口高度
- * @property {number} [deviceScaleFactor] 像素密度，2 = 二倍图
- * @property {boolean} [fullPage] 截取整页（长面板要开）
- * @property {'png' | 'jpeg'} [type]
- * @property {number} [quality] jpeg 质量 0-100
- * @property {boolean} [transparent] PNG 透明背景
- * @property {number} [timeout] 整体超时
- * @property {string | null} [waitFor] 等待该选择器出现
- * @property {number} [waitTimeout] 等待选择器的上限
+ * @property {number} [width] 视口宽度（CSS 像素），默认 800
+ * @property {number} [deviceScaleFactor] 像素密度，默认 2（二倍图）
+ * @property {'png' | 'jpeg'} [type] 输出格式，默认 png
+ * @property {number} [quality] jpeg 质量 1-100，默认 90
+ * @property {number} [timeout] 页面加载超时（毫秒），默认 20000
  * @property {string | null} [baseUrl] 相对资源根目录
  */
 
-function normalizeOptions(options) {
-    const merged = { ...DEFAULTS, ...options };
-    merged.width = Math.max(1, Math.round(merged.width));
-    merged.height = Math.max(1, Math.round(merged.height));
-    merged.deviceScaleFactor = Math.min(4, Math.max(0.5, Number(merged.deviceScaleFactor) || 1));
-    merged.type = merged.type === 'jpeg' || merged.type === 'jpg' ? 'jpeg' : 'png';
-    if (merged.type === 'jpeg') {
-        merged.quality = Math.min(100, Math.max(1, Math.round(merged.quality ?? 90)));
-    } else {
-        merged.quality = undefined;
-    }
-    return merged;
+/** 渲染参数默认值（type 文档见 types.d.ts） */
+function normalize(options) {
+    const settings = { ...DEFAULTS, ...options };
+    settings.width = Math.max(1, Math.round(settings.width));
+    // 引擎 scale 有效范围 0.01-8
+    settings.deviceScaleFactor = Math.min(8, Math.max(0.01, Number(settings.deviceScaleFactor) || 1));
+    settings.type = settings.type === 'jpeg' || settings.type === 'jpg' ? 'jpeg' : 'png';
+    settings.quality = Math.min(100, Math.max(1, Math.round(Number(settings.quality) || DEFAULTS.quality)));
+    settings.timeout = Math.max(1, Math.round(Number(settings.timeout) || DEFAULTS.timeout));
+    return settings;
 }
 
-/**
- * 补全文档骨架并注入 `<base>`
- *
- * 片段没有 doctype 时浏览器会进怪异模式：`body` 高度会被撑到视口，
- * 整页截图于是永远至少一屏。这里统一补成标准文档。
- */
+/** 从 PNG 的 IHDR 读高度（IHDR 恒在偏移 12） */
+function pngHeightOf(buffer) {
+    const isPng = Buffer.isBuffer(buffer) && buffer.length >= 24 && buffer.readUInt32BE(12) === 0x49484452;
+    if (!isPng) throw new ShotiumError('测量整页高度失败：引擎返回的不是 PNG');
+    return buffer.readUInt32BE(20);
+}
+
+/** 补全文档骨架并注入 `<base>`（片段无 doctype 会进怪异模式） */
 function asDocument(html, baseUrl) {
-    const base = baseUrl
-        ? (() => {
-              const href = pathToFileURL(path.resolve(baseUrl)).href;
-              return `<base href="${href.endsWith('/') ? href : `${href}/`}">`;
-          })()
-        : '';
+    const base = baseUrl ? `<base href="${dirUrl(baseUrl)}">` : '';
 
     if (/<html[\s>]/i.test(html)) {
-        if (!base) return html;
-        return /<head[^>]*>/i.test(html)
-            ? html.replace(/<head[^>]*>/i, (match) => `${match}\n${base}`)
-            : html.replace(/<html[^>]*>/i, (match) => `${match}\n<head>${base}</head>`);
+        if (!base || !/<head[^>]*>/i.test(html)) return html;
+        return html.replace(/<head[^>]*>/i, (match) => `${match}${base}`);
     }
 
     return `<!DOCTYPE html><html><head><meta charset="utf-8">${base}</head><body>${html}</body></html>`;
 }
 
-/**
- * 在独立标签页里截一张图
- *
- * 每个渲染都新建标签页并自行关闭：浏览器崩溃、页面脚本死循环都只影响这一张图。
- */
-async function capture(connection, url, settings) {
-    const deadline = Date.now() + settings.timeout;
-    const remaining = () => Math.max(1000, deadline - Date.now());
-
-    const { targetId } = await connection.send('Target.createTarget', { url: 'about:blank' }, { timeout: remaining() });
-    let sessionId = null;
-
-    try {
-        const attached = await connection.send(
-            'Target.attachToTarget',
-            { targetId, flatten: true },
-            { timeout: remaining() }
-        );
-        sessionId = attached.sessionId;
-        const page = (method, params = {}, timeout = remaining()) =>
-            connection.send(method, params, { sessionId, timeout });
-
-        await page('Page.enable');
-        await page('Runtime.enable');
-
-        await page('Emulation.setDeviceMetricsOverride', {
-            width: settings.width,
-            height: settings.height,
-            deviceScaleFactor: settings.deviceScaleFactor,
-            mobile: false,
-        });
-
-        if (settings.transparent && settings.type === 'png') {
-            await page('Emulation.setDefaultBackgroundColorOverride', {
-                color: { r: 0, g: 0, b: 0, a: 0 },
-            });
-        }
-
-        const loaded = connection.waitEvent('Page.loadEventFired', { sessionId, timeout: remaining() });
-        await page('Page.navigate', { url });
-        await loaded.promise;
-
-        // 等字体与图片：不等的话中文字体会回退、图片位置会留白
-        await page('Runtime.evaluate', {
-            expression: 'document.fonts ? document.fonts.ready.then(() => true) : true',
-            awaitPromise: true,
-        });
-        await page('Runtime.evaluate', {
-            expression: `(async () => {
-                const images = [...document.images].filter((img) => !img.complete);
-                await Promise.all(images.map((img) => new Promise((resolve) => {
-                    img.addEventListener('load', resolve, { once: true });
-                    img.addEventListener('error', resolve, { once: true });
-                })));
-                return true;
-            })()`,
-            awaitPromise: true,
-        });
-
-        if (settings.waitFor) {
-            await waitForSelector(page, settings.waitFor, Math.min(settings.waitTimeout, remaining()));
-        }
-
-        // 让浏览器完成一次排版，避免刚插入的内容没进截图
-        await page('Runtime.evaluate', {
-            expression: 'new Promise((r) => requestAnimationFrame(() => r(true)))',
-            awaitPromise: true,
-        });
-
-        if (settings.fullPage) {
-            // 两趟：先量内容高度，再把视口调到正好容纳它。
-            // 不这么做的话整页截图会被撑到「至少一屏」，长面板下方会多出一块背景色
-            const size = await contentBox(page);
-            const height = Math.min(MAX_PAGE_HEIGHT, Math.max(1, Math.ceil(size.height)));
-            await page('Emulation.setDeviceMetricsOverride', {
-                width: settings.width,
-                height,
-                deviceScaleFactor: settings.deviceScaleFactor,
-                mobile: false,
-            });
-            await page('Runtime.evaluate', {
-                expression: 'new Promise((r) => requestAnimationFrame(() => r(true)))',
-                awaitPromise: true,
-            });
-        }
-
-        const params = { format: settings.type };
-        if (settings.type === 'jpeg') params.quality = settings.quality;
-
-        const { data } = await page('Page.captureScreenshot', params);
-        if (!data) throw new ShotiumError('截图返回空数据');
-        return Buffer.from(data, 'base64');
-    } finally {
-        if (sessionId) {
-            // 标签页关闭失败不该盖掉真正的错误
-            await connection.send('Target.closeTarget', { targetId }, { sessionId, timeout: 3000 }).catch(() => {});
-        }
-    }
-}
-
-/** 整页截图的高度上限：防止模板里的死循环撑出几万像素的图 */
-const MAX_PAGE_HEIGHT = 20_000;
-
-/**
- * 内容尺寸（CSS 像素）
- *
- * 高度取**内容本身**而不是视口：`scrollHeight` 在小页面时等于视口高度，
- * 用它当整页高度会让短内容的图下半截全是背景色。
- * 有真实滚动时（内容超过一屏）才用 `scrollHeight`。
- */
-async function contentBox(page) {
-    const { result } = await page('Runtime.evaluate', {
-        expression: `(() => {
-            const doc = document.documentElement;
-            const body = document.body;
-            if (!body) return { width: doc.scrollWidth, height: doc.scrollHeight };
-            const style = getComputedStyle(body);
-            const rect = body.getBoundingClientRect();
-            const margins = (parseFloat(style.marginTop) || 0) + (parseFloat(style.marginBottom) || 0);
-            const content = Math.ceil(rect.height + margins);
-            const scrollable = doc.scrollHeight > doc.clientHeight ? doc.scrollHeight : 0;
-            return {
-                width: Math.max(doc.scrollWidth, Math.ceil(rect.width)),
-                height: Math.max(content, scrollable),
-            };
-        })()`,
-        returnByValue: true,
-    });
-    const size = result?.value ?? {};
-    return {
-        width: Math.max(1, Math.ceil(size.width ?? 1)),
-        height: Math.max(1, Math.ceil(size.height ?? 1)),
-    };
-}
-
-/** 轮询等待选择器出现 */
-async function waitForSelector(page, selector, timeout) {
-    const deadline = Date.now() + timeout;
-    while (Date.now() < deadline) {
-        const { result } = await page(
-            'Runtime.evaluate',
-            { expression: `!!document.querySelector(${JSON.stringify(selector)})`, returnByValue: true },
-            Math.max(1000, deadline - Date.now())
-        );
-        if (result?.value === true) return;
-        await new Promise((resolve) => setTimeout(resolve, 100));
-    }
-    // 超时不抛错：图仍然可用，只是没等到目标元素 —— 让调用方自己决定要不要紧
+/** 目录 → 以 `/` 结尾的 file:// 地址 */
+function dirUrl(dir) {
+    const href = pathToFileURL(path.resolve(dir)).href;
+    return href.endsWith('/') ? href : `${href}/`;
 }
 
 /** 进程内共享实例 */

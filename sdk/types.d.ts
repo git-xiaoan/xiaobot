@@ -246,23 +246,14 @@ export interface Storage {
 export interface RenderOptions {
     /** 视口宽度（CSS 像素），默认 800 */
     width?: number;
-    /** 视口高度（CSS 像素）；整页截图时按内容自动调整 */
-    height?: number;
     /** 像素密度，默认 2（二倍图） */
     deviceScaleFactor?: number;
-    /** 截取整页，默认 true */
-    fullPage?: boolean;
+    /** 输出格式，默认 png */
     type?: 'png' | 'jpeg';
-    /** jpeg 质量 1-100 */
+    /** jpeg 质量 1-100，默认 90 */
     quality?: number;
-    /** PNG 透明背景 */
-    transparent?: boolean;
-    /** 整体超时（毫秒），默认 20000 */
+    /** 页面加载超时（毫秒），默认 20000 */
     timeout?: number;
-    /** 等待该选择器出现后再截图 */
-    waitFor?: string | null;
-    /** 等待选择器的上限（毫秒） */
-    waitTimeout?: number;
     /** 相对资源根目录 */
     baseUrl?: string | null;
 }
@@ -270,7 +261,8 @@ export interface RenderOptions {
 /**
  * 渲染器（shotium）
  *
- * 依赖系统已安装的 Chrome / Chromium / Edge；可用环境变量 `SHOTIUM_BROWSER` 指定。
+ * 内置精简版 Chromium 内核（Blink + Skia，无 V8），随 `@shotkit/shotium` 分发，
+ * 不需要系统安装浏览器；模板里的 `<script>` 不会执行。
  */
 export interface Renderer {
     /** HTML 字符串 → 图片 Buffer */
@@ -617,5 +609,5 @@ export function loadModules<T = PluginApp>(
         recursive?: boolean;
         /** 返回 `false` 的文件跳过；参数是模块绝对路径 */
         filter?: (file: string) => boolean;
-    },
+    }
 ): Promise<T[]>;

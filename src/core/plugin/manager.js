@@ -8,6 +8,7 @@ import { PluginHost } from './host.js';
 import { PluginInstance, PluginState } from './instance.js';
 import { PluginPolicy } from './policy.js';
 import { ServiceBroker } from './broker.js';
+import { TriggerTable } from '../../event/trigger-table.js';
 import { logger } from '../../shared/logger/logger.js';
 
 let generationSeq = 0;
@@ -42,6 +43,14 @@ export class PluginManager {
         this.eventBus = options.eventBus;
         this.dispatcher = options.dispatcher;
         this.accounts = options.accounts;
+        // 全局触发表：插件规则与内核指令都在这里登记，事件只走一条分发路径
+        this.triggers = new TriggerTable();
+        // 插件规则执行超时（含 AI 对话），与总线分发回调的超时保持一致
+        this.triggerTimeoutMs = options.triggerTimeoutMs ?? 120_000;
+        // 事件总线只有一个分发者：查表匹配 → 下发 → 等插件回传是否继续
+        this.eventBus?.setDispatcher((event, meta) => this.triggers.dispatch(event, meta), {
+            timeoutMs: this.triggerTimeoutMs,
+        });
         this.#policy = new PluginPolicy(options.policy ?? {});
         if (options.retry) this.#retryOptions = { ...DEFAULT_RETRY, ...options.retry };
         this.#broker = new ServiceBroker((name, method, args) => this.#callService(name, method, args));
@@ -81,10 +90,11 @@ export class PluginManager {
         return new PluginHost({
             pluginId,
             manifest: instance.manifest,
-            eventBus: this.eventBus,
+            triggers: this.triggers,
             dispatcher: this.dispatcher,
             accounts: this.accounts,
             services: this.#broker,
+            triggerTimeoutMs: this.triggerTimeoutMs,
             // 线程非预期退出（包括插件自己调 process.exit(0)）都算崩溃
             onCrash: (error) => void this.#onFailure(instance, error),
         });
@@ -611,5 +621,6 @@ export class PluginManager {
                 logger.warn(`关闭插件 ${instance.id} 失败: ${messageOf(error)}`);
             }
         }
+        this.triggers.clear();
     }
 }

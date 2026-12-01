@@ -18,7 +18,13 @@ test('模块规则继承模块的 event / priority，再退回插件级默认值
         event: 'message',
         priority: 5000,
         apps: [
-            { title: 'A', event: 'notice', priority: 4000, rules: [{ reg: '^a$', fnc: 'a' }], a() {} },
+            {
+                title: 'A',
+                event: 'notice',
+                priority: 4000,
+                rules: [{ reg: '^a$', fnc: 'a' }],
+                a() {},
+            },
             { title: 'B', rules: [{ reg: '^b$', fnc: 'b', priority: 3000 }], b() {} },
         ],
     });

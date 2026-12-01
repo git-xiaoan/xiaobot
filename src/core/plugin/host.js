@@ -5,6 +5,7 @@ import path from 'node:path';
 import { CONFIG_DIR } from '../../shared/paths.js';
 import { PluginError } from '../../shared/errors.js';
 import { logger } from '../../shared/logger/logger.js';
+import { extractText } from '../../shared/message/message.js';
 
 const RUNTIME = fileURLToPath(new URL('./runtime.js', import.meta.url));
 
@@ -36,7 +37,10 @@ export class PluginHost {
     #enabled = false;
     /** 是否已进入过 start（`onStart` 跑过） */
     #started = false;
-    #unsubscribe = null;
+    /** @type {Array<() => void>} 触发表注销函数 */
+    #releases = [];
+    /** 插件上报的触发描述（匹配与仲裁由框架侧完成） */
+    #triggers = [];
     #disposed = false;
     /** 恢复等待：worker 回报 `resumed` 时兑现 */
     #resumeWaiter = null;
@@ -57,7 +61,8 @@ export class PluginHost {
     /**
      * @param {{
      *   pluginId: string, manifest: any,
-     *   eventBus: any, dispatcher: any, accounts: any,
+     *   triggers: import('../../event/trigger-table.js').TriggerTable,
+     *   dispatcher: any, accounts: any,
      *   services: {
      *     register: (host: PluginHost, name: string, methods: string[]) => void,
      *     unregister: (host: PluginHost, name: string) => void,
@@ -65,7 +70,7 @@ export class PluginHost {
      *     resolve: (name: string) => { pluginId: string, methods: string[] } | null,
      *     call: (name: string, method: string, args: any[]) => Promise<any>,
      *   },
-     *   timeoutMs?: number, onCrash?: (error: Error) => void,
+     *   timeoutMs?: number, triggerTimeoutMs?: number, onCrash?: (error: Error) => void,
      * }} options
      */
     constructor(options) {
@@ -73,11 +78,13 @@ export class PluginHost {
         this.manifest = options.manifest;
         // 插件数据目录：`config/<插件 ID>/`（父目录是硬编码常量）
         this.configDir = path.join(CONFIG_DIR, this.pluginId);
-        this.eventBus = options.eventBus;
+        this.triggers = options.triggers;
         this.dispatcher = options.dispatcher;
         this.accounts = options.accounts;
         this.services = options.services;
         this.timeoutMs = options.timeoutMs ?? 15_000;
+        // 规则执行要等插件跑完（对话可能调模型），比管理类调用宽松得多
+        this.triggerTimeoutMs = options.triggerTimeoutMs ?? 120_000;
         this.onCrash = options.onCrash ?? null;
     }
 
@@ -129,15 +136,18 @@ export class PluginHost {
     }
 
     async setup() {
-        await this.#call('setup', {
+        const declared = await this.#call('setup', {
             configDir: this.configDir,
             pluginDir: this.manifest.dir, // 部署默认配置时定位插件包
             meta: this.manifest.toJSON(),
             accounts: this.accounts.list().map((account) => account.toJSON()),
         });
+        if (declared && typeof declared === 'object' && Array.isArray(declared.triggers)) {
+            this.#triggers = declared.triggers;
+        }
         this.#accountsRevision = this.accounts.revision;
 
-        this.#subscribe();
+        this.#registerTriggers();
         return this;
     }
 
@@ -177,8 +187,7 @@ export class PluginHost {
         if (this.#disposed) return;
         this.#disposed = true;
         this.#enabled = false;
-        this.#unsubscribe?.();
-        this.#unsubscribe = null;
+        this.#releaseTriggers();
         this.services?.unregisterOwner(this);
 
         if (!this.#worker) return;
@@ -486,30 +495,76 @@ export class PluginHost {
         }
     }
 
-    #subscribe() {
-        this.#unsubscribe?.();
-        this.#unsubscribe = this.eventBus.subscribe({
-            owner: `plugin-host:${this.pluginId}`,
-            handler: async (event, meta) => {
-                if (!this.#enabled) return;
-                const account = this.accounts.getBySelf(event.self);
-                const payload = {
-                    kind: 'event',
-                    event,
-                    meta,
-                    account: account ? account.toJSON() : null,
-                };
-                // 账号快照只在变更后随事件下发
-                if (this.accounts.revision !== this.#accountsRevision) {
-                    this.#accountsRevision = this.accounts.revision;
-                    payload.accounts = this.accounts.list().map((item) => item.toJSON());
-                }
-                try {
-                    this.#post(payload);
-                } catch {
-                    // worker 已结束
-                }
-            },
-        });
+    /**
+     * 把本插件的规则登记进全局触发表
+     *
+     * 匹配条件（event 过滤 + 正则）在内核本地完成，未命中不会惊动插件线程；
+     * 命中后下发给插件并等它回执，由插件决定要不要继续传递：
+     *   `true`  = 允许继续给下一个插件
+     *   `false` = 不传递
+     * 超时或线程崩溃一律按「不传递」处理。
+     */
+    #registerTriggers() {
+        this.#releaseTriggers();
+
+        for (const trigger of this.#triggers) {
+            const regex = new RegExp(trigger.source, trigger.flags);
+            this.#releases.push(
+                this.triggers.add({
+                    owner: this.pluginId,
+                    label: `${this.pluginId}#${trigger.index}`,
+                    priority: trigger.priority,
+                    filter: trigger.event,
+                    test: (event) => {
+                        if (!this.#enabled) return null;
+                        const match = regex.exec(extractText(event.message ?? []));
+                        if (!match) return null;
+                        return { match: [...match], groups: match.groups ?? null };
+                    },
+                    handler: async (event, meta, detail) => {
+                        const payload = this.#payload(event, meta);
+                        payload.index = trigger.index;
+                        payload.match = detail.match;
+                        payload.groups = detail.groups;
+                        try {
+                            return (await this.#call('trigger', payload, this.triggerTimeoutMs)) === true;
+                        } catch (error) {
+                            // 超时 / 崩溃：按不传递处理，避免下游插件被误触发
+                            logger.warn(
+                                `${this.pluginId}#${trigger.index} 未按时返回，停止传递: ${messageOf(error)}`
+                            );
+                            return false;
+                        }
+                    },
+                })
+            );
+        }
+    }
+
+    /** 触发包：账号快照只在变更后附带 */
+    #payload(event, meta) {
+        const account = this.accounts.getBySelf(event.self);
+        const payload = {
+            event,
+            meta,
+            account: account ? account.toJSON() : null,
+        };
+        if (this.accounts.revision !== this.#accountsRevision) {
+            this.#accountsRevision = this.accounts.revision;
+            payload.accounts = this.accounts.list().map((item) => item.toJSON());
+        }
+        return payload;
+    }
+
+    /** 注销全部触发器 */
+    #releaseTriggers() {
+        for (const off of this.#releases) {
+            try {
+                off();
+            } catch {
+                // 单个注销失败不影响其它
+            }
+        }
+        this.#releases = [];
     }
 }

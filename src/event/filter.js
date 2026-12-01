@@ -1,18 +1,16 @@
 /**
  * 事件过滤器
  *
- * `EventBus` 订阅、插件 `ctx.on`、规则 `rule.event` 共用这一份实现。合法写法：
+ * `EventBus` 订阅与规则 `rule.event` 共用这一份实现。合法写法只有两种：
  *
  * - 省略 / `null` —— 匹配全部
  * - `'message'` —— `type` 或 `detail_type` 命中即可
  * - `'message.group'` / `'message.group.normal'` —— 逐层加限定（`normal` 为默认子类型）
- * - `{ type, detail_type, platform }` —— 对象浅匹配，`platform` 取 `event.self.platform`
- * - `(event, meta) => boolean` —— 自定义谓词
  *
  * 数组表示逻辑或。正则非法（规则的 `reg` 才是正则）。
+ *
+ * 不接受函数或对象：规则的过滤器要在内核侧跨线程匹配，自定义条件写在处理器里。
  */
-
-import { isPlainObject } from '../shared/validate.js';
 
 /**
  * @param {unknown} filter
@@ -20,7 +18,6 @@ import { isPlainObject } from '../shared/validate.js';
  */
 export function createMatcher(filter) {
     if (filter === undefined || filter === null) return () => true;
-    if (typeof filter === 'function') return filter;
 
     if (Array.isArray(filter)) {
         const matchers = filter.map((item) => createMatcher(item));
@@ -33,28 +30,12 @@ export function createMatcher(filter) {
         return compilePattern(text);
     }
 
-    if (typeof filter === 'object') {
-        // 只接受普通对象；其它内建实例按对象处理会得到空条件 → 匹配全部
-        if (!isPlainObject(filter)) {
-            throw new TypeError(`无效的事件过滤器：${describe(filter)}`);
-        }
-        const entries = Object.entries(filter);
-        return (event) => {
-            for (const [key, expected] of entries) {
-                const actual = key === 'platform' ? event?.self?.platform : event?.[key];
-                if (actual !== expected) return false;
-            }
-            return true;
-        };
-    }
-
-    throw new TypeError(`无效的事件过滤器：${describe(filter)}`);
+    throw new TypeError(`无效的事件过滤器：${describe(filter)}（只能是字符串或字符串数组）`);
 }
 
 /** 报错信息里的类型描述 */
 function describe(value) {
     if (typeof value === 'function') return 'function';
-    if (value === null) return 'null';
     const proto = Object.getPrototypeOf(value);
     return proto?.constructor?.name ?? typeof value;
 }

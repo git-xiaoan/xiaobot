@@ -14,7 +14,7 @@
 3. 消息段转换：`at → mention`、`record → voice`、`raw CQ → 段数组`，并生成 `alt_message`。
 4. OneBot v12 适配器补齐缺失 `id`、`time`、`sub_type` 和 `alt_message`。
 5. `AdapterContext.emit()` 附带 `adapterId`、`connectionId` 交给 `EventBus.publish()`。
-6. EventBus 校验、去重和分发；插件通过 `Event` 包装器读取字段并决定是否回复。
+6. EventBus 校验、去重，然后交给全局触发表匹配；插件通过 `Event` 包装器读取字段并决定是否回复。
 
 ## 事件字段
 
@@ -26,8 +26,9 @@ flowchart LR
     B --> C["消息段与字段映射"]
     C --> D["归一为 OneBot v12 event"]
     D --> E["AdapterContext.emit"]
-    E --> F["EventBus 校验/去重/分发"]
-    F --> G["PluginHost handler"]
+    E --> F["EventBus 校验/去重"]
+    F --> FT["全局触发表匹配/仲裁"]
+    FT --> G["PluginHost 下发"]
     G --> H["Event 包装器：text、alt、replyTarget"]
 ```
 

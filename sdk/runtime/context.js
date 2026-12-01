@@ -1,7 +1,7 @@
 /**
  * 插件运行时（SDK 侧）
  *
- * 插件能用的一切都在这里拼：规则表、存储、调度、配置、出图、跨插件服务、事件分发。
+ * 插件能用的一切都在这里拼：规则表、存储、调度、配置、出图、跨插件服务、触发派发。
  * 框架侧只提供 `rpc()`（请求能力）与 `post()`（单向下发），日志走模块级单例。
  * 这样「插件怎么写」与「内核怎么跑」彻底解耦。
  *
@@ -12,7 +12,6 @@ import { pathToFileURL } from 'node:url';
 import { join } from 'node:path';
 import { Event } from '../../src/event/event.js';
 import { Bot } from '../../src/core/account/bot.js';
-import { createMatcher } from '../../src/event/filter.js';
 import { seg } from '../../src/shared/message/segment.js';
 import { shotium } from './shotium/index.js';
 import { renderFile as renderTemplateSource } from './shotium/template.js';
@@ -113,12 +112,9 @@ export function createRuntime(io) {
     /** @type {Array<any>} 账号快照（`ctx.accounts()` 同步读它） */
     let accountsSnapshot = [];
 
-    /** 规则表：全部规则共用一个订阅 */
+    /** 规则表：装配期一次性登记，运行期不可增删 */
     const rules = new RuleTable();
-    let ruleOff = null;
 
-    /** @type {Array<{ matcher: (e: any, m?: any) => boolean, handler: Function }>} */
-    const handlers = [];
     /** @type {Array<() => void>} */
     const disposables = [];
     /** @type {Map<string, any>} 本线程对外提供的服务实现 */
@@ -248,29 +244,6 @@ export function createRuntime(io) {
         return wrapped;
     }
 
-    /**
-     * 订阅事件
-     * @param {unknown} filter
-     * @param {Function} handler
-     */
-    function subscribe(filter, handler) {
-        if (typeof handler !== 'function') throw new TypeError('ctx.on 的 handler 必须是函数');
-        const entry = { matcher: createMatcher(filter), handler };
-        handlers.push(entry);
-        return disposeOnce(() => {
-            const index = handlers.indexOf(entry);
-            if (index >= 0) handlers.splice(index, 1);
-        });
-    }
-
-    function ensureRuleDispatcher() {
-        if (ruleOff) return;
-        // 订阅全部事件，事件类型过滤在规则表里做
-        ruleOff = subscribe(null, async (session) => {
-            await rules.run(session, (entry) => entry.handler(session));
-        });
-    }
-
     const ctx = {
         pluginId: '',
         logger,
@@ -285,18 +258,6 @@ export function createRuntime(io) {
         /** 是否处于暂停（`onPause` 已跑、`onResume` 未跑） */
         get paused() {
             return paused;
-        },
-
-        on(filter, handler) {
-            return subscribe(filter, handler);
-        },
-
-        rule(reg, handler, options = {}) {
-            if (typeof handler !== 'function') throw new TypeError('ctx.rule 的 handler 必须是函数');
-            const event = options.event ?? null;
-            const off = rules.add({ reg, handler, event, priority: options.priority });
-            ensureRuleDispatcher();
-            return off;
         },
 
         effect(factory) {
@@ -341,10 +302,21 @@ export function createRuntime(io) {
 
     // ── 事件 ────────────────────────────────────────────────
 
-    async function event(message) {
-        if (!enabled) return;
-        // 账号快照随事件下发：新上线的账号也能被立刻发现
+    /**
+     * 宿主命中规则后派发回来执行
+     *
+     * 匹配已在框架侧完成，这里只负责重建会话并调用对应规则的 handler。
+     * 返回值原样回传给宿主：`true` 表示允许继续传给下一个插件，其余都算不传递。
+     * @param {{ index: number, event: any, meta?: any, account?: any,
+     *   match?: any[] | null, groups?: any, accounts?: any[] }} message
+     * @returns {Promise<boolean>}
+     */
+    async function fireTrigger(message) {
+        if (!enabled) return false;
         if (Array.isArray(message.accounts)) accountsSnapshot = message.accounts;
+
+        const entry = rules.byIndex(message.index);
+        if (!entry) return false;
 
         const session = new Event({
             event: message.event,
@@ -352,14 +324,20 @@ export function createRuntime(io) {
             bot: createBot(message.account),
             account: message.account ?? null,
         });
+        // 命中信息由框架带回，处理器里直接用 e.match / e.args
+        if (Array.isArray(message.match)) {
+            const match = [...message.match];
+            if (message.groups) match.groups = message.groups;
+            session.match = match;
+            session.args = message.groups ?? {};
+            session.matched = message.match[0] ?? '';
+        }
 
-        const matched = handlers.filter((entry) => entry.matcher(message.event, message.meta));
-        for (const entry of matched) {
-            try {
-                await entry.handler(session);
-            } catch (error) {
-                reportPluginError(`处理事件 ${message.event?.id} 失败: ${format(error)}`);
-            }
+        try {
+            return (await entry.handler(session)) === true;
+        } catch (error) {
+            reportPluginError(`处理事件 ${message.event?.id} 失败: ${format(error)}`);
+            return false;
         }
     }
 
@@ -439,8 +417,9 @@ export function createRuntime(io) {
         for (const item of plugins) {
             item.__attach(ctx);
         }
+        // 规则只能在装配期注册，插件没有增删接口
         for (const item of plugins) {
-            applyPlugin(ctx, item);
+            applyPlugin(rules, item);
         }
         // 模块钩子由框架驱动：插件类覆盖 onLoad 时不需要 `super.onLoad()`
         for (const item of plugins) {
@@ -450,6 +429,9 @@ export function createRuntime(io) {
 
         // 插件已就绪，从磁盘读回上次的任务定义（句柄在 start 之后建）
         timers.load();
+
+        // 把触发描述交给宿主：匹配与仲裁全在内核侧
+        return { triggers: rules.describe() };
     }
 
     async function start(payload = {}) {
@@ -480,7 +462,6 @@ export function createRuntime(io) {
         enabled = false;
         timers.dispose();
         rules.clear();
-        ruleOff = null;
         exposed.clear();
         serviceProxies.clear();
         const items = [...disposables].reverse();
@@ -492,7 +473,6 @@ export function createRuntime(io) {
                 // 忽略
             }
         }
-        handlers.length = 0;
         plugins = [];
         // 出图用的浏览器进程：不关会拖住线程退出
         await shotium.close();
@@ -557,5 +537,5 @@ export function createRuntime(io) {
         });
     }
 
-    return { ctx, load, setup, start, stop, dispose, setEnabled, pause, resume, event, serviceRequest };
+    return { ctx, load, setup, start, stop, dispose, setEnabled, pause, resume, fireTrigger, serviceRequest };
 }

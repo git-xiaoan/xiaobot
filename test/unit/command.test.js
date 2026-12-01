@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { EventBus } from '../../src/event/bus.js';
+import { TriggerTable } from '../../src/event/trigger-table.js';
 import { CommandRegistry } from '../../src/command/registry.js';
 import { registerKernelCommands } from '../../src/command/kernel.js';
 import { restart } from '../../src/command/builtin/system.js';
@@ -95,35 +95,25 @@ function fakePlugins(records) {
     };
 }
 
-/** 挂好指令的总线 + 收集回复 */
+/** 挂好指令的触发表 + 收集回复 */
 async function setup({ accounts } = {}) {
-    const bus = new EventBus({ dedupe: { ttl: 0, max: 10 } });
+    const triggers = new TriggerTable();
     const sent = [];
     const records = [];
     const app = fakeApp({ plugins: fakePlugins(records), sent, accounts });
 
     const registry = new CommandRegistry();
     registerKernelCommands(registry, () => app);
-    registry.mount(bus, { getApp: () => app });
+    registry.mount(triggers, { getApp: () => app });
 
-    const replies = [];
-    bus.subscribe({
-        owner: 'capture',
-        matcher: (event) => event.type === 'message',
-        handler: async (event, meta, ctx) => {
-            replies.push({ text: '', stopped: ctx.stopped });
-        },
-    });
-
-    /** 发一条消息，等分发完成 */
+    /** 发一条消息，等分发完成；`passed` 为 true 表示没人阻止传递 */
     const say = async (text, options) => {
-        replies.length = 0;
         sent.length = 0;
-        await bus.publish(messageEvent(text, options));
-        return { replies: [...replies], sent, records };
+        const passed = await triggers.dispatch(messageEvent(text, options), {});
+        return { passed, sent, records };
     };
 
-    return { bus, registry, app, say, sent, records };
+    return { triggers, registry, app, say, sent, records };
 }
 
 test('指令解析：只认斜线开头的英文名', () => {
@@ -174,15 +164,15 @@ function textOf(entry) {
 test('非主人账号被拒绝，且消息不会流到插件', async () => {
     const { say, sent } = await setup();
 
-    const { replies } = await say('/plugin list', { userId: '20002' });
-    assert.equal(replies.length, 0, '命中内核指令后应拦住后续订阅者');
+    const { passed } = await say('/plugin list', { userId: '20002' });
+    assert.equal(passed, false, '命中内核指令后不再传递给插件');
     assert.match(textOf(sent[0]), /无权限/);
 });
 
 test('/plugin 非指令文本不影响插件', async () => {
     const { say } = await setup();
-    const { replies } = await say('/echo hi');
-    assert.equal(replies.length, 1, '未注册的指令名必须放行给插件');
+    const { passed } = await say('/echo hi');
+    assert.equal(passed, true, '未注册的指令名必须放行给插件');
 });
 
 test('/plugin list 输出插件清单', async () => {

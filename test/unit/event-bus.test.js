@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { EventBus, EventPriority, conversationKey } from '../../src/event/bus.js';
+import { EventBus } from '../../src/event/bus.js';
+import { TriggerTable } from '../../src/event/trigger-table.js';
 import { createMatcher } from '../../src/event/filter.js';
 import { validateEvent } from '../../src/event/validate.js';
 import { logger } from '../../src/shared/logger/logger.js';
@@ -26,24 +27,19 @@ test('事件结构校验', () => {
     assert.equal(validateEvent(meta).ok, true);
 });
 
-test('过滤器支持字符串、对象与函数', () => {
+test('过滤器只接受字符串与字符串数组', () => {
     assert.equal(createMatcher('message')(base), true);
     assert.equal(createMatcher('message.private')(base), true);
     assert.equal(createMatcher('message.group')(base), false);
-    assert.equal(createMatcher({ type: 'message', platform: 'mock' })(base), true);
-    assert.equal(createMatcher({ platform: 'qq' })(base), false);
-    assert.equal(createMatcher((event) => event.user_id === '9')(base), true);
     assert.equal(createMatcher(['notice', 'message'])(base), true);
+
+    // 函数与对象已不支持：自定义条件写在处理器里
+    assert.throws(() => createMatcher((event) => event.user_id === '9'), /只能是字符串或字符串数组/);
+    assert.throws(() => createMatcher({ type: 'message' }), /只能是字符串或字符串数组/);
 });
 
-test('过滤器是全框架唯一实现：对象写法在规则与订阅里语义一致', () => {
-    // 曾经的缺陷：订阅与插件规则各自实现了一份过滤器，
-    // 规则那份不支持对象写法，同一段 `event` 配置在两个 API 下行为不一致。
+test('过滤器语义：点号写法与单段便利', () => {
     const notice = { type: 'notice', detail_type: 'group_member_increase', sub_type: '', self: { platform: 'qq' } };
-
-    assert.equal(createMatcher({ type: 'notice' })(notice), true, '对象写法必须可用，不能抛错');
-    assert.equal(createMatcher({ platform: 'qq' })(notice), true);
-    assert.equal(createMatcher({ type: 'message' })(notice), false);
 
     // 三段的点号写法：`normal` 视为「任意子类型」，不参与严格比较
     const groupMessage = { type: 'message', detail_type: 'group', sub_type: '' };
@@ -58,25 +54,39 @@ test('过滤器是全框架唯一实现：对象写法在规则与订阅里语�
     assert.equal(createMatcher('')(notice), true, '空字符串等价于不过滤');
 });
 
-test('订阅、分发与注销', async () => {
+test('事件交给唯一的分发者', async () => {
     const bus = new EventBus();
     const seen = [];
-    const off = bus.subscribe({ owner: 'p1', matcher: 'message', handler: (event) => seen.push(event.id) });
-    bus.subscribe({ owner: 'p2', matcher: 'notice', handler: () => seen.push('notice') });
+    bus.setDispatcher((event) => {
+        seen.push(event.id);
+        return false;
+    });
 
-    await bus.publish({ ...base, id: 'a' });
+    const result = await bus.publish({ ...base, id: 'a' });
     assert.deepEqual(seen, ['a']);
+    assert.equal(result.passed, false, '分发者没返回 true 就不算放行');
+});
 
-    off();
-    await bus.publish({ ...base, id: 'b' });
-    assert.deepEqual(seen, ['a']);
-    assert.equal(bus.size, 1);
+test('没有分发者时事件被接受但不处理', async () => {
+    const bus = new EventBus();
+    const result = await bus.publish({ ...base, id: 'none' });
+    assert.deepEqual(result, { ok: true, passed: false });
+});
+
+test('分发者返回 true 视为允许传递', async () => {
+    const bus = new EventBus();
+    bus.setDispatcher(() => true);
+    const result = await bus.publish({ ...base, id: 'pass-1' });
+    assert.equal(result.passed, true);
 });
 
 test('相同 id 的事件只处理一次', async () => {
     const bus = new EventBus({ dedupe: { ttl: 60, max: 100 } });
     let count = 0;
-    bus.subscribe({ handler: () => (count += 1) });
+    bus.setDispatcher(() => {
+        count += 1;
+        return false;
+    });
 
     await bus.publish({ ...base, id: 'dup' });
     const second = await bus.publish({ ...base, id: 'dup' });
@@ -84,43 +94,43 @@ test('相同 id 的事件只处理一次', async () => {
     assert.equal(second.skipped, 'duplicate');
 });
 
-test('事件处理失败后不自动重试，仍按最多处理一次处理', async () => {
+test('分发者抛错也不自动重试，仍按最多处理一次处理', async () => {
     const bus = new EventBus({ dedupe: { ttl: 60, max: 100 } });
     let count = 0;
-    bus.subscribe({
-        handler: () => {
-            count += 1;
-            throw new Error('handler failed');
-        },
+    bus.setDispatcher(() => {
+        count += 1;
+        throw new Error('handler failed');
     });
 
     const first = await bus.publish({ ...base, id: 'failed-once' });
     const second = await bus.publish({ ...base, id: 'failed-once' });
 
-    assert.equal(first.failed, 1);
+    assert.equal(first.passed, false, '抛错按未放行处理');
     assert.equal(second.skipped, 'duplicate');
     assert.equal(count, 1);
 });
 
-test('非法事件被丢弃且不触发订阅者', async () => {
+test('非法事件被丢弃且不交给分发者', async () => {
     const bus = new EventBus();
     let count = 0;
-    bus.subscribe({ handler: () => (count += 1) });
+    bus.setDispatcher(() => {
+        count += 1;
+        return true;
+    });
     const result = await bus.publish({ id: 'x' });
     assert.equal(result.ok, false);
     assert.equal(count, 0);
 });
 
-test('同一会话串行，跨会话并行', async () => {
+test('不同事件并行处理，互不阻塞', async () => {
     const bus = new EventBus();
     const order = [];
-    bus.subscribe({
-        handler: async (event) => {
-            const tag = event.user_id;
-            order.push(`${tag}:start`);
-            await new Promise((resolve) => setTimeout(resolve, tag === '1' ? 30 : 5));
-            order.push(`${tag}:end`);
-        },
+    bus.setDispatcher(async (event) => {
+        const tag = event.user_id;
+        order.push(`${tag}:start`);
+        await new Promise((resolve) => setTimeout(resolve, tag === '1' ? 30 : 5));
+        order.push(`${tag}:end`);
+        return false;
     });
 
     await Promise.all([
@@ -131,106 +141,160 @@ test('同一会话串行，跨会话并行', async () => {
     assert.deepEqual(order, ['1:start', '2:start', '2:end', '1:end']);
 });
 
-// ── 插件并行 ───────────────────────────────────────────────
-
-test('同优先级的订阅者并行，慢的不再拖住快的', async () => {
-    const bus = new EventBus();
-    const order = [];
-
-    bus.subscribe({
-        owner: 'slow-plugin',
-        handler: async () => {
-            order.push('slow:start');
-            await new Promise((resolve) => setTimeout(resolve, 120));
-            order.push('slow:end');
-        },
-    });
-    bus.subscribe({ owner: 'fast-plugin', handler: () => void order.push('fast') });
-
-    const started = Date.now();
-    await bus.publish({ ...base, id: 'p-1' });
-
-    assert.deepEqual(order, ['slow:start', 'fast', 'slow:end'], '快插件不等慢插件');
-    assert.ok(Date.now() - started < 200, '总耗时约等于最慢的那个，而不是两者之和');
-});
-
-test('并行时任一处理器抛错不影响其它处理器', async () => {
-    const bus = new EventBus();
-    const done = [];
-
-    bus.subscribe({
-        owner: 'boom',
-        handler: () => {
-            throw new Error('炸了');
-        },
-    });
-    bus.subscribe({
-        owner: 'ok',
-        handler: async () => {
-            await new Promise((resolve) => setTimeout(resolve, 10));
-            done.push('ok');
-        },
-    });
-
-    await bus.publish({ ...base, id: 'boom-1' });
-    assert.deepEqual(done, ['ok']);
-});
-
-test('高优先级订阅者 stop 后，低优先级的整组不执行', async () => {
-    const bus = new EventBus();
-    const hits = [];
-
-    bus.subscribe({
-        owner: 'kernel',
-        priority: EventPriority.KERNEL,
-        handler: (event, meta, ctx) => {
-            hits.push('kernel');
-            ctx.stop();
-        },
-    });
-    bus.subscribe({ owner: 'p1', handler: () => void hits.push('p1') });
-    bus.subscribe({ owner: 'p2', handler: () => void hits.push('p2') });
-
-    await bus.publish({ ...base, id: 'k-1' });
-    assert.deepEqual(hits, ['kernel'], '插件整组被拦下');
-});
-
-test('低优先级订阅者不会先于高优先级执行', async () => {
-    const bus = new EventBus();
-    const order = [];
-
-    // 注册顺序故意颠倒：低优先级先注册
-    bus.subscribe({ owner: 'low', priority: 10, handler: () => void order.push('low') });
-    bus.subscribe({ owner: 'high', priority: EventPriority.KERNEL, handler: () => void order.push('high') });
-
-    await bus.publish({ ...base, id: 'prio-1' });
-    assert.deepEqual(order, ['high', 'low'], '按优先级排序，与注册顺序无关');
-});
-
-test('同一会话的多条事件之间仍然串行', async () => {
+test('同一会话的多条事件也互不阻塞', async () => {
     const bus = new EventBus();
     const log = [];
-
-    bus.subscribe({
-        owner: 'A',
-        handler: async (event) => {
-            log.push(`A-start-${event.id}`);
-            await new Promise((resolve) => setTimeout(resolve, 30));
-            log.push(`A-end-${event.id}`);
-        },
+    bus.setDispatcher(async (event) => {
+        log.push(`start-${event.id}`);
+        await new Promise((resolve) => setTimeout(resolve, 30));
+        log.push(`end-${event.id}`);
+        return false;
     });
-    bus.subscribe({ owner: 'B', handler: (event) => void log.push(`B-${event.id}`) });
 
     // 不 await 第一条，模拟两条消息几乎同时到达
     await Promise.all([bus.publish({ ...base, id: 'c1' }), bus.publish({ ...base, id: 'c2' })]);
 
-    assert.deepEqual(log, ['A-start-c1', 'B-c1', 'A-end-c1', 'A-start-c2', 'B-c2', 'A-end-c2']);
+    // 第二条不等第一条跑完：两个 start 都会先出现
+    assert.deepEqual(log.slice(0, 2).sort(), ['start-c1', 'start-c2'], '后一条不被前一条卡住');
+    assert.equal(log.length, 4);
 });
 
 test('非法过滤器（正则 / Date / Map）直接报错，而不是静默匹配全部', () => {
     for (const bad of [/^message/, new Date(), new Map(), new Set()]) {
         assert.throws(() => createMatcher(bad), /无效的事件过滤器/, `${bad?.constructor?.name} 应被拒绝`);
     }
+});
+
+// ── 全局触发表 ─────────────────────────────────────────────
+
+test('触发表按 priority → 归属 → 登记顺序执行', async () => {
+    const table = new TriggerTable();
+    const order = [];
+
+    /** 记录并声明允许继续 */
+    const pass = (tag) => () => {
+        order.push(tag);
+        return true;
+    };
+
+    table.add({ owner: 'b-plugin', priority: 5000, handler: pass('b-5000') });
+    table.add({ owner: 'a-plugin', priority: 5000, handler: pass('a-5000') });
+    table.add({ owner: 'a-plugin', priority: 4000, handler: pass('a-4000') });
+    table.add({ owner: 'a-plugin', priority: 5000, handler: pass('a-5000-2') });
+
+    await table.dispatch(base, {});
+    assert.deepEqual(order, ['a-4000', 'a-5000', 'a-5000-2', 'b-5000'], '同优先级按插件 ID，再按登记顺序');
+});
+
+test('触发表：handler 返回 true 才继续，false 就停', async () => {
+    const table = new TriggerTable();
+    const order = [];
+
+    table.add({
+        owner: 'gallery-plugin',
+        priority: 4000,
+        handler: () => {
+            order.push('gallery');
+            return false;
+        },
+    });
+    table.add({
+        owner: 'aichat-plugin',
+        priority: 5000,
+        handler: () => {
+            order.push('aichat');
+            return false;
+        },
+    });
+
+    const passed = await table.dispatch(base, {});
+    assert.equal(passed, false, '有人拦住就不算传递完成');
+    assert.deepEqual(order, ['gallery'], 'false = 不传递，低优先级收不到');
+});
+
+test('触发表：没返回值或抛错都按不传递处理', async () => {
+    const table = new TriggerTable();
+    const order = [];
+
+    table.add({ owner: 'p1', priority: 100, handler: () => void order.push('p1') });
+    table.add({ owner: 'p2', priority: 200, handler: () => void order.push('p2') });
+
+    await table.dispatch(base, {});
+    assert.deepEqual(order, ['p1'], 'undefined 视为不传递');
+
+    const boom = new TriggerTable();
+    const boomOrder = [];
+    boom.add({
+        owner: 'boom',
+        priority: 100,
+        handler: () => {
+            boomOrder.push('boom');
+            throw new Error('炸了');
+        },
+    });
+    boom.add({ owner: 'after', priority: 200, handler: () => void boomOrder.push('after') });
+
+    await boom.dispatch(base, {});
+    assert.deepEqual(boomOrder, ['boom'], '抛错也停止传递');
+});
+
+test('触发表的 event 过滤器与 test 条件同时生效', async () => {
+    const table = new TriggerTable();
+    const hits = [];
+
+    table.add({
+        owner: 'p',
+        filter: 'notice',
+        handler: () => void hits.push('notice-only'),
+    });
+    table.add({
+        owner: 'p',
+        test: (event) => (event.user_id === '9' ? { ok: true } : null),
+        handler: (event, meta, detail) => void hits.push(`detail:${detail.ok}`),
+    });
+
+    await table.dispatch(base, {});
+    assert.deepEqual(hits, ['detail:true'], '过滤不命中的条目不执行，test 的返回值作为 detail');
+});
+
+test('触发表在分发期间被注销，不影响本次遍历', async () => {
+    const table = new TriggerTable();
+    const order = [];
+    let offLast = null;
+
+    table.add({
+        owner: 'a',
+        priority: 100,
+        handler: () => {
+            order.push('a');
+            // 模拟插件停用：遍历过程中注销后面的条目
+            offLast?.();
+            return true;
+        },
+    });
+    offLast = table.add({ owner: 'b', priority: 200, handler: () => void order.push('b') });
+
+    await table.dispatch(base, {});
+    assert.deepEqual(order, ['a', 'b'], '快照遍历，不因中途注销而跳过后面的条目');
+    assert.equal(table.size, 1);
+});
+
+test('触发表的 test 抛错只跳过该条，不影响其它条目', async () => {
+    const table = new TriggerTable();
+    const hits = [];
+
+    table.add({
+        owner: 'boom',
+        priority: 100,
+        test: () => {
+            throw new Error('测试抛错');
+        },
+        handler: () => void hits.push('boom'),
+    });
+    table.add({ owner: 'ok', priority: 200, handler: () => void hits.push('ok') });
+
+    await table.dispatch(base, {});
+    assert.deepEqual(hits, ['ok']);
 });
 
 // ── 去重容量 ───────────────────────────────────────────────
@@ -273,45 +337,28 @@ test('超过 TTL 的事件不算重复', async () => {
 
 // ── 返回值 ─────────────────────────────────────────────────
 
-test('publish 返回处理统计，ok 仍表示「事件被接受」', async () => {
+test('publish 的 ok 表示事件被接受，passed 是分发者的结论', async () => {
     const bus = new EventBus();
-    bus.subscribe({ owner: 'ok', handler: () => {} });
-    bus.subscribe({
-        owner: 'boom',
-        handler: () => {
-            throw new Error('炸了');
-        },
-    });
+    bus.setDispatcher(() => false);
 
     const result = await bus.publish({ ...base, id: 'stat-1' });
-    assert.equal(result.ok, true, 'ok 表示事件被接受，不表示全部处理成功');
-    assert.equal(result.total, 2);
-    assert.equal(result.failed, 1);
-    assert.equal(result.stopped, false);
+    assert.equal(result.ok, true, 'ok 表示事件被接受');
+    assert.equal(result.passed, false, 'passed 表示分发者有没有放行');
 });
 
-test('无订阅者时统计为 0', async () => {
-    const bus = new EventBus();
-    const result = await bus.publish({ ...base, id: 'none-1' });
-    assert.deepEqual(result, { ok: true, total: 0, failed: 0, stopped: false });
-});
+test('分发者抛错时记日志且 passed 为 false', async (t) => {
+    const lines = [];
+    t.after(() => logger.use({ write: () => {} }));
+    logger.use({ write: (level, message) => lines.push(message) });
 
-test('handler 抛错不影响其它订阅者', async () => {
     const bus = new EventBus();
-    let reached = false;
-    bus.subscribe({
-        handler: () => {
-            throw new Error('boom');
-        },
+    bus.setDispatcher(() => {
+        throw new Error('boom');
     });
-    bus.subscribe({ handler: () => (reached = true) });
-    await bus.publish({ ...base, id: 'err' });
-    assert.equal(reached, true);
-});
 
-test('会话键区分账号、类型与目标', () => {
-    assert.equal(conversationKey(base), 'mock:1|private|9');
-    assert.notEqual(conversationKey(base), conversationKey({ ...base, group_id: 'g1' }));
+    const result = await bus.publish({ ...base, id: 'err' });
+    assert.equal(result.passed, false);
+    assert.ok(lines.some((line) => line.includes('boom')), '应记录错误');
 });
 
 test('事件校验拒绝非数组 message 与非法 platform', () => {
@@ -349,9 +396,10 @@ test('事件处理超时归为处理器错误而非网络错误', async (t) => {
     t.after(() => logger.use({ write: () => {} }));
 
     const bus = new EventBus({ handlerTimeout: 30 });
-    bus.subscribe({ owner: 'slow', handler: () => new Promise(() => {}) });
+    bus.setDispatcher(() => new Promise(() => {}));
 
-    await bus.publish({ ...base, id: 'slow' });
+    const result = await bus.publish({ ...base, id: 'slow' });
+    assert.equal(result.passed, false, '超时按未放行处理');
     assert.ok(
         lines.some((line) => line.includes('超时')),
         '应记录超时'

@@ -134,6 +134,9 @@ function runLifecycle(method, payload) {
             return runtime.stop();
         case 'dispose':
             return runtime.dispose();
+        case 'trigger':
+            // 框架已匹配完成，执行对应规则并把「要不要继续传递」回传
+            return runtime.fireTrigger(payload);
         default:
             throw new Error(`未知的生命周期方法: ${method}`);
     }
@@ -145,9 +148,6 @@ parentPort.on('message', (message) => {
     switch (message.kind) {
         case 'call':
             void handleCall(message);
-            break;
-        case 'event':
-            void runtime.event(message);
             break;
         case 'enabled':
             runtime.setEnabled(message.value);

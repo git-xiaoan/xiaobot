@@ -71,7 +71,7 @@ super({
 | --- | --- |
 | `title` | 插件或子模块显示名 |
 | `dsc` | 描述 |
-| `event` | 默认事件过滤器，可为字符串或字符串数组 |
+| `event` | 默认事件过滤器，只能是字符串或字符串数组 |
 | `priority` | 默认规则优先级，数值越小越先执行 |
 | `rule` | 插件类规则，格式 `{ reg, fnc, event?, priority? }` |
 | `apps` | 功能模块对象数组，模块规则使用 `rules` |
@@ -138,7 +138,7 @@ export default class Example extends Plugin {
 | `filter` | `(file) => boolean`，返回 `false` 的文件跳过；参数是模块绝对路径 |
 
 顺序是路径字典序（只为确定性）。真正决定规则执行先后的是各模块自己声明的
-`priority`，与导入顺序无关。
+`priority`；`priority` 相同时也只影响同一插件内的相对次序。
 
 缺 `default` 或目录下一个模块都没有时直接抛错，不静默跳过。
 
@@ -160,7 +160,7 @@ async onStop() {}   // 停用前执行
 
 **只有暂停/恢复走这两个钩子**：停用（`onStop`）、蓝绿重载、进程重启都不会触发它们。因此「先暂停再停用」时 `onStop` 面对的是已被 `onPause` 清理过的状态，清理逻辑要写成幂等（判空再清）。
 
-框架会自动清理规则、事件订阅、定时器、托管资源和渲染器。自行创建的 socket、子进程等资源必须在 `onStop()` 释放。
+框架会自动清理规则登记、定时器、托管资源和渲染器。自行创建的 socket、子进程等资源必须在 `onStop()` 释放。
 
 ```js
 const cancel = this.effect(() => {
@@ -218,15 +218,38 @@ await e.getGroupMember(groupId, userId);
 
 ### 事件过滤器
 
-规则或 `this.ctx.on()` 支持：
+规则的 `event`（以及 `super({ event })`）只能是字符串或字符串数组：
 
 ```js
-'message'                         // type 或 detail_type
-'message.group'                   // type + detail_type
-'message.group.normal'            // normal 不严格比较 sub_type
-{ type: 'notice', platform: 'qq' } // 对象浅匹配
+'message'                          // type 或 detail_type
+'message.group'                    // type + detail_type
+'message.group.normal'             // normal 不严格比较 sub_type
 ['message', 'notice']              // 逻辑或
-(event, meta) => true              // 自定义谓词
+```
+
+匹配在内核侧完成（命中后才唤醒插件线程），所以必须是可跨线程传输的值；
+写函数或对象会在装载时报错。更细的条件用 `reg` 或写在处理器里。
+
+### 规则的执行顺序与传递
+
+所有插件的所有规则 + 内核指令共用一张全局触发表，不在插件内部排序：
+
+1. 按 `priority` 升序（数值越小越先）。
+2. 同 `priority` 按插件 ID 字典序，再按声明顺序 —— 与加载先后无关，结果可复现。
+3. 命中后下发给插件执行，**等它返回**再决定怎么走。
+4. 处理器返回 `true` = 允许继续（后面优先级更低的插件也能收到）；
+   返回其它任何值（含不返回）= 到此为止；超时与抛错同样按停止处理。
+
+```js
+// 图库：全量匹配，只在自己认识的目录名上停下
+async send(e) {
+    if (!this.knows(e.msg)) return true;   // 不是我的 → 继续交给后面
+    await e.reply(...);                     // 是我的
+    return false;                           // → 不再传递
+}
+
+// 指令：命中即独占，不写返回值即可
+async showSettings(e) { await e.reply(...); }
 ```
 
 ## 5. Bot、账号与动作

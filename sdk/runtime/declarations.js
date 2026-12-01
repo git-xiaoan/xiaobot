@@ -28,10 +28,12 @@ export function declarationsOf(plugin) {
 
 /**
  * 注册插件声明的全部触发源
- * @param {any} ctx
+ *
+ * 只在装配期调用一次：规则写死在插件代码里，运行期不可增删。
+ * @param {{ add: (options: any) => any }} table 规则表
  * @param {any} plugin Plugin 实例
  */
-export function applyPlugin(ctx, plugin) {
+export function applyPlugin(table, plugin) {
     if (!plugin) return;
     const spec = plugin.spec ?? {};
 
@@ -42,7 +44,9 @@ export function applyPlugin(ctx, plugin) {
             plugin.e = session;
             return handler(session);
         };
-        ctx.rule(rule?.reg, wrapped, {
+        table.add({
+            reg: rule?.reg,
+            handler: wrapped,
             event: rule?.event ?? spec.event,
             priority: rule?.priority ?? spec.priority,
         });

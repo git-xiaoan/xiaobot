@@ -48,8 +48,8 @@ export class App {
         this.accounts = new AccountManager(); // 账号表
         this.eventBus = new EventBus({
             dedupe: config.kernel?.dedupe, // 事件去重窗口
-            concurrency: config.kernel?.concurrency?.event, // 同时在处理的会话上限
-            handlerTimeout: config.kernel?.handlerTimeout, // 单个处理器超时
+            concurrency: config.kernel?.concurrency?.event, // 同时处理的消息数上限
+            handlerTimeout: config.kernel?.handlerTimeout, // 分发回调超时
         });
 
         /** @type {Map<string, any>} 适配器实例，由 `#loadAdapters` 在装配阶段填入 */
@@ -85,6 +85,7 @@ export class App {
             eventBus: this.eventBus,
             dispatcher: this.dispatcher,
             accounts: this.accounts,
+            triggerTimeoutMs: config.kernel?.handlerTimeout, // 插件规则执行超时
             policy: config.plugin, // 启用策略（config/plugin.yaml）
         });
     }
@@ -129,8 +130,8 @@ export class App {
         this.#registerAccounts(); // 配置里的账号 → AccountManager（纯内存）
         await this.#loadAdapters(); // 创建 + 校验，不建立连接
 
-        // 指令订阅者带最高优先级，挂载顺序无所谓
-        this.commands.mount(this.eventBus, { getApp: () => this });
+        // 内核指令登记进全局触发表（与插件规则同一条分发路径）
+        this.commands.mount(this.plugins.triggers, { getApp: () => this });
         if (!this.accounts.list().some((account) => account.owners.length)) {
             this.logger.warn('没有账号配置 owner，内核指令（/plugin …）对所有人不可用');
         }

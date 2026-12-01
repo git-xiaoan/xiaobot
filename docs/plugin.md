@@ -7,7 +7,9 @@
 
 ## 职责
 
-插件模块负责扫描、清单解析、依赖排序、Worker 隔离、事件订阅、动作调用、跨插件服务以及失败重试。`PluginManager` 只做编排，宿主与服务代理各自隔离。
+插件模块负责扫描、清单解析、依赖排序、Worker 隔离、规则登记、动作调用、跨插件服务以及失败重试。`PluginManager` 只做编排，宿主与服务代理各自隔离。
+
+规则不订阅总线：装配时把每条规则报给 `PluginManager` 的全局触发表，命中后由宿主下发给插件线程执行，并等它回传「要不要继续传递」。
 
 ## 启动与依赖
 
@@ -37,7 +39,7 @@ flowchart TD
     E -->|否| F["DISABLED"]
     E -->|是| G["创建 PluginHost Worker"]
     G --> H["setup / onLoad / onStart"]
-    H --> I["ACTIVE：订阅事件、调用动作、提供服务"]
+    H --> I["ACTIVE：规则参与分发、调用动作、提供服务"]
     I --> J{"pause / disable / reload / crash?"}
     J -->|pause| K["PAUSED"]
     J -->|disable| L["DRAINING → DISABLED"]

@@ -61,7 +61,7 @@ function noticeEvent(detailType, id = 'n1') {
 }
 
 /** 建一个插件环境，返回管理器与动作记录 */
-async function makeManager(source, { packageJson, policy } = {}) {
+async function makeManager(source, { packageJson, policy, extraPlugins = [] } = {}) {
     const dir = await tempDir('plugin-api-');
     const pluginDir = path.join(dir, 'api-fixture');
     await mkdir(path.join(pluginDir, 'src'), { recursive: true });
@@ -79,6 +79,23 @@ async function makeManager(source, { packageJson, policy } = {}) {
         )
     );
     await writeFile(path.join(pluginDir, 'src/index.js'), source);
+
+    // 同一个扫描目录下的其它插件包，用于跨插件仲裁
+    for (const extra of extraPlugins) {
+        const target = path.join(dir, extra.name, 'src');
+        await mkdir(target, { recursive: true });
+        await writeFile(
+            path.join(dir, extra.name, 'package.json'),
+            JSON.stringify({
+                name: extra.name,
+                version: '1.0.0',
+                description: extra.desc ?? '',
+                type: 'module',
+                main: 'src/index.js',
+            })
+        );
+        await writeFile(path.join(target, 'index.js'), extra.source);
+    }
 
     /** @type {Array<any>} */
     const calls = [];
@@ -181,7 +198,7 @@ export default class Fixture extends Plugin {
     await expectText(calls, '封禁:张三');
 });
 
-test('规则按 priority 升序执行，返回 true 终止后续', async (t) => {
+test('规则按 priority 升序执行，返回 true 时继续交给下一条', async (t) => {
     const source = `
 import { Plugin } from 'xiaobot/sdk';
 
@@ -198,6 +215,7 @@ export default class Fixture extends Plugin {
 
     async early(e) {
         this.order = ['early'];
+        return true;
     }
 
     async late(e) {
@@ -220,7 +238,7 @@ export default class Fixture extends Plugin {
     await expectText(calls, 'early>late');
 });
 
-test('处理器返回 true 时后续规则不再执行', async (t) => {
+test('不返回 true 时命中即止，后续规则不再执行', async (t) => {
     const source = `
 import { Plugin } from 'xiaobot/sdk';
 
@@ -235,9 +253,7 @@ export default class Fixture extends Plugin {
         });
     }
 
-    async first() {
-        return true;
-    }
+    async first() {}
 
     async second(e) {
         await e.reply('不该执行');
@@ -252,10 +268,224 @@ export default class Fixture extends Plugin {
 
     await eventBus.publish(messageEvent('#x'));
     await settle();
-    assert.equal(calls.length, 0, '第二条规则不应执行');
+    assert.equal(calls.length, 0, '第一条规则停止传递，第二条不应执行');
 });
 
-test('多条规则只产生一个事件订阅者', async (t) => {
+test('同一模块的多条规则共用模块 priority，命中一条即独占低优先级模块', async (t) => {
+    const source = `
+import { Plugin } from 'xiaobot/sdk';
+
+export default class Fixture extends Plugin {
+    constructor() {
+        super({
+            title: 'api-fixture',
+            apps: [
+                {
+                    title: '模型接口管理',
+                    event: 'message',
+                    priority: 5003,
+                    rules: [
+                        { reg: '^#ai接口列表$', fnc: 'listApis' },
+                        { reg: '^#ai检测接口$', fnc: 'checkApis' },
+                        { reg: '^#ai添加接口(?:\\\\s+.*)?$', fnc: 'addApi' },
+                    ],
+                },
+                {
+                    title: '群聊对话',
+                    event: 'message',
+                    priority: 5050,
+
+                    rules: [{ reg: '[\\\\s\\\\S]*', fnc: 'chat' }],
+                },
+            ],
+        });
+    }
+
+    async listApis(e) { await e.reply('list'); }
+    async checkApis(e) { await e.reply('check'); }
+    async addApi(e) { await e.reply('add'); }
+    async chat(e) { await e.reply('chat'); }
+}
+`;
+    const { manager, eventBus, calls } = await makeManager(source);
+    t.after(() => manager.shutdown());
+
+    await manager.discover();
+    await manager.enable('api-fixture');
+
+    // 三条规则同一优先级：命中 #ai添加接口 只出 add，兜底模块收不到
+    await eventBus.publish(messageEvent('#ai添加接口 foo', 'g1'));
+    await expectText(calls, 'add');
+    await settle();
+    assert.equal(calls.length, 1, '高优先级模块独占，兜底模块不应收到');
+
+    // 都不命中时落到兜底模块
+    await eventBus.publish(messageEvent('你好', 'g2'));
+    await expectText(calls, 'chat');
+    await settle();
+    assert.equal(calls.length, 2, '无人独占时兜底模块照常执行');
+});
+
+// 核心需求：两个不同插件命中同一条消息，高优先级独占后低优先级收不到
+test('跨插件仲裁：高优先级命中后低优先级插件收不到该消息', async (t) => {
+    const gallery = `
+import { Plugin } from 'xiaobot/sdk';
+
+export default class Gallery extends Plugin {
+    constructor() {
+        super({
+            title: '图库',
+            apps: [
+                {
+                    title: '出图',
+                    event: 'message',
+                    priority: 4000,
+                    // 模拟图库：全量匹配，命中即独占
+                    rules: [{ reg: '[\\\\s\\\\S]*', fnc: 'send' }],
+                },
+            ],
+        });
+    }
+
+    async send(e) { await e.reply('image'); }
+}
+`;
+
+    const aichat = `
+import { Plugin } from 'xiaobot/sdk';
+
+export default class Aichat extends Plugin {
+    constructor() {
+        super({
+            title: 'AI聊天',
+            apps: [
+                {
+                    title: '对话',
+                    event: 'message',
+                    priority: 5000,
+                    rules: [{ reg: '[\\\\s\\\\S]*', fnc: 'chat' }],
+                },
+            ],
+        });
+    }
+
+    async chat(e) { await e.reply('chat'); }
+}
+`;
+
+    // 包名以 z 开头：注册顺序在同级之后，顺序只由 priority 决定
+    const { manager, eventBus, calls } = await makeManager(aichat, {
+        extraPlugins: [{ name: 'zgallery', source: gallery }],
+    });
+    t.after(() => manager.shutdown());
+
+    await manager.discover();
+    await manager.enable('api-fixture');
+    await manager.enable('zgallery');
+
+    await eventBus.publish(messageEvent('猫', 'x1'));
+    await expectText(calls, 'image');
+    await settle();
+    assert.equal(calls.length, 1, '图库(4000) 独占，AI(5000) 收不到');
+});
+
+test('跨插件仲裁：返回 true 时低优先级仍然执行', async (t) => {
+    const lower = `
+import { Plugin } from 'xiaobot/sdk';
+
+export default class Lower extends Plugin {
+    constructor() {
+        super({
+            title: '低优先级',
+            // 4000 先跑，返回 true：不拦截后续
+            rule: [{ reg: '[\\\\s\\\\S]*', fnc: 'run', priority: 4000 }],
+        });
+    }
+
+    async run(e) { await e.reply('low'); return true; }
+}
+`;
+
+    const { manager, eventBus, calls } = await makeManager(lower, {
+        extraPlugins: [{ name: 'zhigh', source: `
+import { Plugin } from 'xiaobot/sdk';
+
+export default class High extends Plugin {
+    constructor() {
+        super({
+            title: '高优先级',
+            rule: [{ reg: '[\\\\s\\\\S]*', fnc: 'run', priority: 5000 }],
+        });
+    }
+
+    async run(e) { await e.reply('high'); }
+}
+` }],
+    });
+    t.after(() => manager.shutdown());
+
+    await manager.discover();
+    await manager.enable('api-fixture');
+    await manager.enable('zhigh');
+
+    await eventBus.publish(messageEvent('hi', 'x2'));
+    // 两个插件各在自己线程里回复，到达顺序不保证
+    await waitFor(() => calls.length === 2, { timeout: 5000, message: '两个插件都应回复' });
+
+    const texts = calls
+        .map((call) => {
+            const message = call.params?.message;
+            return typeof message === 'string' ? message : (message ?? []).map((s) => s?.data?.text ?? '').join('');
+        })
+        .sort();
+    assert.deepEqual(texts, ['high', 'low'], '4000 返回 true 后 5000 也能执行');
+});
+
+test('跨插件仲裁：同优先级按插件 ID 字典序决定谁先', async (t) => {
+    const first = `
+import { Plugin } from 'xiaobot/sdk';
+
+export default class First extends Plugin {
+    constructor() {
+        super({
+            title: 'a 插件',
+            rule: [{ reg: '[\\s\\S]*', fnc: 'run', priority: 5000 }],
+        });
+    }
+
+    async run(e) { await e.reply('from-a'); }
+}
+`;
+
+    const { manager, eventBus, calls } = await makeManager(first, {
+        extraPlugins: [{ name: 'z-plugin', source: `
+import { Plugin } from 'xiaobot/sdk';
+
+export default class Zed extends Plugin {
+    constructor() {
+        super({
+            title: 'z 插件',
+            rule: [{ reg: '[\\s\\S]*', fnc: 'run', priority: 5000 }],
+        });
+    }
+
+    async run(e) { await e.reply('from-z'); }
+}
+` }],
+    });
+    t.after(() => manager.shutdown());
+
+    await manager.discover();
+    await manager.enable('api-fixture');
+    await manager.enable('z-plugin');
+
+    await eventBus.publish(messageEvent('hi', 'x3'));
+    await expectText(calls, 'from-a');
+    await settle();
+    assert.equal(calls.length, 1, 'api-fixture 字典序在前，独占后 z-plugin 收不到');
+});
+
+test('每条规则各占一条触发表条目，事件只走一次分发', async (t) => {
     const source = `
 import { Plugin } from 'xiaobot/sdk';
 
@@ -276,13 +506,13 @@ export default class Fixture extends Plugin {
     async c() {}
 }
 `;
-    const { manager, eventBus } = await makeManager(source);
+    const { manager } = await makeManager(source);
     t.after(() => manager.shutdown());
 
     await manager.discover();
     await manager.enable('api-fixture');
 
-    assert.equal(eventBus.size, 1, '三条规则应共用同一个订阅者');
+    assert.equal(manager.triggers.size, 3, '每条规则各占一条触发表条目');
 });
 
 test('规则可以绑定到非消息事件', async (t) => {
@@ -346,6 +576,28 @@ test('只支持继承写法：导出普通对象会失败', async (t) => {
     await assert.rejects(() => manager.enable('api-fixture'), /必须导出 Plugin 子类/);
 });
 
+test('规则的 event 写成函数时装载失败，不再静默失效', async (t) => {
+    const source = `
+import { Plugin } from 'xiaobot/sdk';
+
+export default class Fixture extends Plugin {
+    constructor() {
+        super({
+            title: 'api-fixture',
+            rule: [{ reg: '^#x$', fnc: 'run', event: (e) => e.type === 'message' }],
+        });
+    }
+
+    async run() {}
+}
+`;
+    const { manager } = await makeManager(source);
+    t.after(() => manager.shutdown());
+
+    await manager.discover();
+    await assert.rejects(() => manager.enable('api-fixture'), /event 只能是字符串或字符串数组/);
+});
+
 // ── 定时器 ──────────────────────────────────────────────────
 
 test('onStart 里创建的定时器在停用后取消', async (t) => {
@@ -384,33 +636,6 @@ export default class Fixture extends Plugin {
     // 再次启用能重新注册成功
     await manager.enable('api-fixture');
     assert.equal(manager.get('api-fixture').state, 'active');
-});
-
-test('onStart 里新增的订阅不会漏事件', async (t) => {
-    const source = `
-import { Plugin } from 'xiaobot/sdk';
-
-export default class Fixture extends Plugin {
-    constructor() {
-        super({ title: 'api-fixture' });
-    }
-
-    async onStart() {
-        this.ctx.on('notice', async (e) => {
-            await e.reply('notice');
-        });
-    }
-}
-`;
-    const { manager, eventBus, calls } = await makeManager(source);
-    t.after(() => manager.shutdown());
-
-    await manager.discover();
-    await manager.enable('api-fixture');
-
-    // 事件全量下发，profile 在 start 里新增的订阅同样收得到
-    await eventBus.publish(noticeEvent('group_member_increase'));
-    await expectText(calls, 'notice');
 });
 
 test('plugin.* 动作不再受框架侧限制', async (t) => {

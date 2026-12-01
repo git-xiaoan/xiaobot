@@ -133,15 +133,6 @@ export interface Bot {
 
 // ── 事件 ─────────────────────────────────────────────────────
 
-/** 事件过滤器：省略 / 字符串点号写法 / 对象浅匹配 / 自定义谓词 / 数组取或 */
-export type EventFilter =
-    | null
-    | undefined
-    | string
-    | Record<string, unknown>
-    | ((event: RawEvent, meta?: EventMeta) => boolean)
-    | EventFilter[];
-
 export interface EventMeta {
     adapterId?: string;
     connectionId?: string;
@@ -403,14 +394,6 @@ export interface PluginContext {
     /** 图片渲染（shotium）：html / file / template / markup */
     readonly render: Renderer;
 
-    /** 订阅事件；返回取消函数 */
-    on(filter: EventFilter, handler: (e: Event) => unknown): Disposable;
-    /** 注册内容规则（`super({ rule })` 的底层实现） */
-    rule(
-        reg: string | RegExp,
-        handler: (e: Event) => unknown,
-        options?: { event?: string; priority?: number }
-    ): Disposable;
     /** 托管资源：卸载时自动释放 */
     effect(factory: () => void | (() => void)): Disposable;
 
@@ -437,8 +420,20 @@ export interface PluginMeta {
 
 export interface RuleSpec {
     reg: string | RegExp;
+    /**
+     * 处理器
+     *
+     * 返回值决定要不要继续交给后面的规则：`true` 允许继续（优先级更低的插件
+     * 也能收到这条消息），其余任何返回值（含不返回）都停止传递；超时按停止处理。
+     */
     fnc: string | ((e: Event) => unknown);
-    event?: string;
+    /**
+     * 事件过滤器，只能写字符串或字符串数组
+     *
+     * 规则要在内核侧完成匹配，必须可跨线程传输；函数与对象会在装载时报错。
+     * 需要更细的条件时用 `reg` 或写在处理器里。
+     */
+    event?: string | string[];
     priority?: number;
 }
 
@@ -495,8 +490,6 @@ export class Plugin {
     /** 账号快照（同步、只读）：查机器人 QQ 与主人列表 */
     accounts(): AccountSnapshot[];
 
-    /** 订阅全部事件（每条消息都过一遍）；插件停用时自动解除 */
-    observe(handler: (e: Event) => unknown): Disposable;
     /** 托管资源：插件停用/卸载时自动执行返回的清理函数 */
     effect(factory: () => void | (() => void)): Disposable;
 
@@ -592,7 +585,7 @@ export interface ConfigDeclaration {
  *
  * 「一个文件一个对象」的目录用它一行收齐，新增文件不必回入口改清单。
  * 顺序是路径字典序（仅为确定性）；真正决定执行先后的是模块自己声明的
- * `priority`，与导入顺序无关。
+ * `priority`，`priority` 相同时也只影响同一插件内的相对次序。
  *
  * 缺 `default` 或目录下一个模块都没有时直接抛错，不静默跳过。
  * 目录里确实有不该导入的文件时用 `filter` 排除。

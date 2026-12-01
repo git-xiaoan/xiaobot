@@ -318,7 +318,7 @@ export function normalize(config) {
             logLevel: kernel.log_level ?? 'info',
             logKeepDays: kernel.log_keep_days ?? 7,
             actionTimeout: kernel.action_timeout ?? 30_000,
-            handlerTimeout: kernel.handler_timeout ?? 10_000,
+            handlerTimeout: kernel.handler_timeout ?? 120_000,
             concurrency: {
                 event: kernel.concurrency?.event ?? 64,
                 action: kernel.concurrency?.action ?? 32,

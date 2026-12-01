@@ -1,20 +1,17 @@
-import { createMatcher } from '../../src/event/filter.js';
 import { PluginError } from '../../src/shared/errors.js';
 
 /**
  * 规则表
  *
- * 一个插件无论声明多少条规则，只向事件总线订阅一次。
- * 规则按 `priority` 升序（数值越小越先执行），同一优先级按声明顺序。
+ * 规则只在装配期登记一次：本表保存实现，`describe()` 把触发条件报给宿主，
+ * 宿主命中的条目带着 `index` 回来，由 `byIndex()` 找回实现执行。
  *
  * ```js
  * { reg: /^#帮助$/, fnc: 'help' }
  * ```
- *
- * 处理器返回 `true` 表示「已处理」，后续规则不再执行。
  */
 export class RuleTable {
-    /** @type {Array<{ regex: RegExp, handler: Function, filter: Function, priority: number, seq: number }>} */
+    /** @type {Array<{ index: number, regex: RegExp, handler: Function, event: any, priority: number, seq: number }>} */
     #entries = [];
     #seq = 0;
 
@@ -23,7 +20,7 @@ export class RuleTable {
      * @param {{
      *   reg: string | RegExp,
      *   handler: Function,
-     *   event?: string | null,
+     *   event?: unknown,
      *   priority?: number,
      * }} options
      * @returns {() => void} 注销函数
@@ -32,54 +29,71 @@ export class RuleTable {
         if (typeof handler !== 'function') {
             throw new PluginError('规则的处理函数必须是函数');
         }
+        const index = (this.#seq += 1);
         const entry = {
+            index,
             regex: toRegExp(reg),
             handler,
-            filter: createMatcher(event),
+            event,
             priority: Number.isFinite(Number(priority)) ? Number(priority) : 5000,
-            seq: (this.#seq += 1),
+            seq: index,
         };
 
         this.#entries.push(entry);
-        this.#entries.sort((a, b) => a.priority - b.priority || a.seq - b.seq);
 
         return () => {
-            const index = this.#entries.indexOf(entry);
-            if (index >= 0) this.#entries.splice(index, 1);
+            const at = this.#entries.indexOf(entry);
+            if (at >= 0) this.#entries.splice(at, 1);
         };
     }
 
     /**
-     * 按优先级依次执行命中的规则
-     *
-     * 处理器返回 `true` 表示已处理，后续规则不再执行。
-     *
-     * @param {{ event: any, meta?: any, text: string }} session
-     * @param {(entry: any, match: RegExpExecArray) => any} exec
-     * @returns {Promise<boolean>} 是否有规则返回了 true
+     * 按 `index` 取一条规则
+     * @param {number} index
      */
-    async run(session, exec) {
-        const text = session.text ?? '';
-        for (const entry of this.#entries) {
-            if (!entry.filter(session.raw, session.meta)) continue;
-            const match = entry.regex.exec(text);
-            if (!match) continue;
+    byIndex(index) {
+        return this.#entries.find((entry) => entry.index === index) ?? null;
+    }
 
-            // 命中信息挂到会话上，处理器里可以直接用 e.match / e.args
-            session.match = match;
-            session.args = match.groups ?? {};
-            session.matched = match[0];
-
-            const result = await exec(entry, match);
-            if (result === true) return true;
-        }
-        return false;
+    /**
+     * 跨线程可传输的触发描述
+     *
+     * 规则只在装配期注册，`event` 来自声明的 `event` 字段，
+     * 只能是字符串、字符串数组或空。非法写法直接报错，不静默丢弃。
+     * @returns {Array<{ index: number, source: string, flags: string, event: any,
+     *   priority: number }>}
+     */
+    describe() {
+        return this.#entries.map((entry) => ({
+            index: entry.index,
+            source: entry.regex.source,
+            flags: entry.regex.flags,
+            event: normalizeFilter(entry.event),
+            priority: entry.priority,
+        }));
     }
 
     /** 供调试输出 */
     clear() {
         this.#entries = [];
     }
+}
+
+/**
+ * 把事件过滤器化简为可跨线程传递的形式
+ *
+ * 只接受 null / 字符串 / 字符串数组；其余写法在装载期报错。
+ * @param {unknown} filter
+ */
+function normalizeFilter(filter) {
+    if (filter === null || filter === undefined) return null;
+    if (typeof filter === 'string') return filter;
+    if (Array.isArray(filter) && filter.every((item) => typeof item === 'string')) {
+        return [...filter];
+    }
+    throw new PluginError(
+        `规则的 event 只能是字符串或字符串数组（当前为 ${Array.isArray(filter) ? '数组含非字符串' : typeof filter}）`
+    );
 }
 
 /**

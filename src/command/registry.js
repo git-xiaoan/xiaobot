@@ -1,6 +1,6 @@
 import { Bot } from '../core/account/bot.js';
 import { Event } from '../event/event.js';
-import { EventPriority } from '../event/bus.js';
+import { TriggerPriority } from '../event/trigger-table.js';
 import { extractText } from '../shared/message/message.js';
 import { logger } from '../shared/logger/logger.js';
 /**
@@ -68,27 +68,28 @@ export class CommandRegistry {
     }
 
     /**
-     * 挂到事件总线
+     * 挂到全局触发表
      *
-     * 用最高优先级（`EventPriority.KERNEL`）：命中后 `ctx.stop()` 拦住后续插件。
+     * 用最高优先级（`TriggerPriority.KERNEL`）且不传递：命中即拦住后续插件。
      * 主人判定跟随**收到消息的那个账号**。
      *
-     * @param {{ subscribe: Function }} eventBus
+     * @param {{ add: Function }} triggers
      * @param {{ getApp: () => any }} options
      * @returns {() => void} 取消挂载
      */
-    mount(eventBus, { getApp }) {
-        return eventBus.subscribe({
+    mount(triggers, { getApp }) {
+        return triggers.add({
             owner: 'kernel-command',
-            priority: EventPriority.KERNEL,
-            matcher: (event) => event.type === 'message',
-            handler: async (event, meta, ctx) => {
+            priority: TriggerPriority.KERNEL,
+            filter: 'message',
+            test: (event) => {
                 const parsed = CommandRegistry.parse(extractText(event.message ?? []));
-                if (!parsed) return;
+                if (!parsed) return null;
+                // 不是内核指令，留给插件
+                return this.#commands.has(parsed.name) ? parsed : null;
+            },
+            handler: async (event, meta, parsed) => {
                 const command = this.#commands.get(parsed.name);
-                if (!command) return; // 不是内核指令，留给插件
-
-                ctx?.stop?.(); // 命中即拦下
 
                 const session = this.#createSession(event, meta, getApp);
                 if (!session) {

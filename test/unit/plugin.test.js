@@ -97,7 +97,7 @@ async function makeManager(options = {}) {
 }
 
 test('发现并启用插件', async (t) => {
-    const { dir, manager, eventBus } = await makeManager();
+    const { dir, manager } = await makeManager();
     t.after(async () => {
         await manager.shutdown();
         await rm(dir, { recursive: true, force: true });
@@ -110,12 +110,11 @@ test('发现并启用插件', async (t) => {
 
     await manager.enable('t-fixture');
     assert.equal(manager.get('t-fixture').state, 'active');
-    // 命令 + 通知各一个订阅
-    assert.ok(eventBus.size >= 1);
+    assert.equal(manager.triggers.size > 0, true, '规则应登记进触发表');
 });
 
 test('热重载递增代次且不泄漏服务', async (t) => {
-    const { dir, manager, eventBus } = await makeManager();
+    const { dir, manager } = await makeManager();
     t.after(async () => {
         await manager.shutdown();
         await rm(dir, { recursive: true, force: true });
@@ -134,11 +133,11 @@ test('热重载递增代次且不泄漏服务', async (t) => {
     await manager.reload('t-fixture');
     assert.equal(manager.get('t-fixture').state, 'active');
     assert.deepEqual(manager.get('t-fixture').manifest.provides, ['service:t-fixture']);
-    assert.equal(eventBus.size >= 1, true);
+    assert.equal(manager.triggers.size > 0, true, '重载后触发器仍在');
 });
 
-test('停用插件会释放资源与订阅', async (t) => {
-    const { dir, manager, eventBus } = await makeManager();
+test('停用插件会释放资源与触发条目', async (t) => {
+    const { dir, manager } = await makeManager();
     t.after(async () => {
         await manager.shutdown();
         await rm(dir, { recursive: true, force: true });
@@ -154,7 +153,7 @@ test('停用插件会释放资源与订阅', async (t) => {
 
     await manager.disable('t-fixture');
     assert.equal(manager.get('t-fixture').state, 'disabled');
-    assert.equal(eventBus.size, 0, '宿主订阅应随实例销毁注销');
+    assert.equal(manager.triggers.size, 0, '触发条目应随实例销毁注销');
 });
 
 test('重复 discover 不会重置运行中的插件', async (t) => {
@@ -312,13 +311,18 @@ import { Plugin } from 'xiaobot/sdk';
 
 export default class Pausable extends Plugin {
     constructor() {
-        super({ title: '可暂停', provides: ['service:pausable'] });
+        super({
+            title: '可暂停',
+            provides: ['service:pausable'],
+            // 规则命中一次就记一次，用于验证暂停后事件不再投递
+            rule: [{ reg: '^hi$', fnc: 'count' }],
+        });
     }
     async onLoad() {
         this.ctx.provide('service:pausable', { ping: () => 'pong' });
-        this.ctx.on('message', () => {
-            this.ctx.storage.set('handled', (this.ctx.storage.get('handled') ?? 0) + 1);
-        });
+    }
+    async count() {
+        this.ctx.storage.set('handled', (this.ctx.storage.get('handled') ?? 0) + 1);
     }
 }
 `

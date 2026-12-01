@@ -4,7 +4,8 @@
  * 一个插件包 = 一个类 + 若干功能模块。模块是纯对象（`export default { … }`），
  * 由插件类自己 import 后放进 `super({ apps })`；数组顺序即装配顺序。
  *
- * 处理器收到 `Event` 作为唯一参数，返回 `true` 表示已处理。
+ * 处理器收到 `Event` 作为唯一参数。返回值决定要不要继续交给下一个插件：
+ * 返回 `true` 表示允许传递（后一个插件也能收到），其余（含不返回）都停止。
  * 规则、订阅、`this.effect()`、`this.timers` 登记的资源都由框架回收；
  * 只有自开的 socket / 子进程才需要 `onStop`。
  */
@@ -216,22 +217,6 @@ export class Plugin {
      */
     accounts() {
         return this.ctx?.accounts?.() ?? [];
-    }
-
-    /**
-     * 订阅全部事件
-     *
-     * 相当于 `this.ctx.on(null, handler)`。订阅随插件停用自动解除。
-     *
-     * ```js
-     * this.observe((e) => this.cache.observe(e.raw));
-     * ```
-     *
-     * @param {(e: import('../src/event/event.js').Event) => unknown} handler
-     * @returns {() => void} 取消订阅
-     */
-    observe(handler) {
-        return this.ctx?.on?.(null, handler) ?? (() => {});
     }
 
     /**

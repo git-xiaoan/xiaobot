@@ -151,8 +151,9 @@ export class Event {
      * 回复到当前会话
      *
      * 不抛错（失败返回 `{status:'failed'}`），但会打一条 warn。
+     * `silent` 为真时不写出站日志，供 `/log` 这类「输出就是日志」的回复使用。
      * @param {any} message
-     * @param {{ quote?: boolean }} [options]
+     * @param {{ quote?: boolean, silent?: boolean }} [options]
      */
     async reply(message, options = {}) {
         const target = this.replyTarget;
@@ -165,7 +166,7 @@ export class Event {
             options.quote && this.messageId
                 ? [{ type: 'reply', data: { message_id: this.messageId } }, ...toArray(message)]
                 : message;
-        const response = await this.bot.send(target, payload);
+        const response = await this.bot.send(target, payload, { silent: options.silent });
         if (response?.status === 'failed') {
             logger.warn(`回复失败（${target.detail_type}）: ${response.message || response.retcode}`);
         }
@@ -174,11 +175,14 @@ export class Event {
 
     /**
      * 指定目标发送
+     *
+     * `options.silent` 为真时不写出站日志，与 `reply` 一致。
      * @param {{ detail_type: string, user_id?: string, group_id?: string, guild_id?: string, channel_id?: string }} target
      * @param {any} message
+     * @param {{ silent?: boolean }} [options]
      */
-    send(target, message) {
-        return this.bot.send(target, message);
+    send(target, message, options = {}) {
+        return this.bot.send(target, message, options);
     }
 
     /** 私聊发送 */

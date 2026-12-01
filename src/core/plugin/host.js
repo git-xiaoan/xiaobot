@@ -426,7 +426,8 @@ export class PluginHost {
             case 'log': {
                 if (!LOG_LEVELS.has(message.level)) return;
                 // 内容由 worker 侧写好（插件自己标归属），这里只管输出
-                logger[message.level](message.message);
+                if (message.file === false) logger.display(message.message);
+                else logger[message.level](message.message);
                 return;
             }
             case 'service-reg': {

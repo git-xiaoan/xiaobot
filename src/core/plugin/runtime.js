@@ -12,7 +12,8 @@ import { createRuntime } from '../../../sdk/runtime/context.js';
 
 // 线程内没有 log4js：把写入端接到 postMessage，内容带到主线程统一输出
 logger.use({
-    write: (level, message) => parentPort.postMessage({ kind: 'log', level, message }),
+    write: (level, message, options) =>
+        parentPort.postMessage({ kind: 'log', level, message, file: options?.file !== false }),
 });
 
 /**

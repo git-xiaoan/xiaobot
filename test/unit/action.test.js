@@ -8,6 +8,10 @@ import { AccountManager } from '../../src/core/account/manager.js';
 import { AccountStatus } from '../../src/core/account/status.js';
 import { seg } from '../../src/shared/message/segment.js';
 import { ActionError } from '../../src/shared/errors.js';
+import { logger } from '../../src/shared/logger/logger.js';
+
+// 用例结束后摘掉写入端，避免影响同进程内的其它文件
+test.after(() => logger.use({ write: () => {} }));
 
 function setup() {
     const accounts = new AccountManager();
@@ -56,6 +60,21 @@ test('未指定账号返回 10101', async () => {
     const { dispatcher } = setup();
     const response = await dispatcher.call({ action: 'send_message', params: {} });
     assert.equal(response.retcode, RetCode.WHO_AM_I);
+});
+
+test('silent 的回复只显示不落盘', async () => {
+    const { dispatcher } = setup();
+    const lines = [];
+    logger.use({ write: (level, message, options) => lines.push({ level, message, file: options?.file !== false }) });
+
+    const params = { detail_type: 'private', user_id: '2', message: 'hello' };
+    await dispatcher.call({ accountId: 'bot', action: 'send_message', params, origin: 'Command' });
+    await dispatcher.call({ accountId: 'bot', action: 'send_message', params, origin: 'Command', silent: true });
+
+    assert.equal(lines.length, 2);
+    assert.equal(lines[0].file, true, '普通回复照常落盘');
+    assert.equal(lines[1].file, false, 'silent 的回复不写文件');
+    assert.match(lines[1].message, /hello/, '内容仍交给控制台显示');
 });
 
 test('未知账号返回 10102', async () => {

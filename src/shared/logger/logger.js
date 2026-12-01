@@ -10,7 +10,7 @@
  * 写入端由 `LogManager`（主线程）或 postMessage 适配器（worker）通过 `use()` 注入，
  * 各线程有独立模块图，需各自 `use()` 一次。
  *
- * @typedef {{ write: (level: string, message: string) => void }} LogWriter
+ * @typedef {{ write: (level: string, message: string, options?: { file?: boolean }) => void }} LogWriter
  */
 
 /** 支持的级别（与 log4js 对齐） */
@@ -65,12 +65,25 @@ export class Logger {
     }
 
     /**
+     * 只显示不落盘
+     *
+     * 给「输出就是日志」的回显用（如 `/log`）：终端/控制台看得到，日志文件里不留。
+     * 否则每查一次就会把同一大段文本再写进日志，越查越长。
+     *
+     * @param {...unknown} args
+     */
+    display(...args) {
+        this.#emit('info', args, { file: false });
+    }
+
+    /**
      * @param {string} level
      * @param {unknown[]} args 内容片段，空格连接
+     * @param {{ file?: boolean }} [options]
      */
-    #emit(level, args) {
+    #emit(level, args, options = {}) {
         if (!LEVELS.includes(level)) throw new TypeError(`未知日志级别: ${level}`);
-        this.#writer.write(level, args.map(format).join(' '));
+        this.#writer.write(level, args.map(format).join(' '), options);
     }
 }
 

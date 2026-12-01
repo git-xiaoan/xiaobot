@@ -112,14 +112,14 @@ export interface Bot {
     /** 适配器声明的平台特性，已被账号级 `features` 覆盖 */
     readonly features: Record<string, unknown>;
 
-    /** 原始调用，返回响应对象（可能 status=failed） */
-    call(action: string, params?: Record<string, unknown>): Promise<ActionResponse>;
+    /** 原始调用，返回响应对象（可能 status=failed）；`silent` 时不写出站日志 */
+    call(action: string, params?: Record<string, unknown>, options?: { silent?: boolean }): Promise<ActionResponse>;
     /** 失败直接抛 ActionError，返回 data */
     callOrThrow<T = unknown>(action: string, params?: Record<string, unknown>): Promise<T>;
     /** 扩展动作，名字必须带 `prefix.` */
     callExtension(action: string, params?: Record<string, unknown>): Promise<ActionResponse>;
 
-    send(target: MessageTarget, message: unknown): Promise<ActionResponse>;
+    send(target: MessageTarget, message: unknown, options?: { silent?: boolean }): Promise<ActionResponse>;
     sendPrivate(userId: string | number, message: unknown): Promise<ActionResponse>;
     sendGroup(groupId: string | number, message: unknown): Promise<ActionResponse>;
     deleteMessage(messageId: string): Promise<ActionResponse>;
@@ -211,8 +211,9 @@ export interface Event {
     args?: Record<string, string>;
     matched?: string;
 
-    reply(message: unknown, options?: { quote?: boolean }): Promise<ActionResponse>;
-    send(target: MessageTarget, message: unknown): Promise<ActionResponse>;
+    /** `silent` 为真时不写出站日志（`/log` 这类「输出就是日志」的回复用） */
+    reply(message: unknown, options?: { quote?: boolean; silent?: boolean }): Promise<ActionResponse>;
+    send(target: MessageTarget, message: unknown, options?: { silent?: boolean }): Promise<ActionResponse>;
     sendPrivate(userId: string | number, message: unknown): Promise<ActionResponse>;
     sendGroup(groupId: string | number, message: unknown): Promise<ActionResponse>;
     recall(messageId?: string): Promise<ActionResponse | null>;

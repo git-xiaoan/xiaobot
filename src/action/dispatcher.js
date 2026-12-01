@@ -1,7 +1,7 @@
 import { ActionError, ConfigError } from '../shared/errors.js';
 import { assertSupportedSegments, normalizeMessage, toLogText } from '../shared/message/message.js';
 import { targetOf } from '../core/account/rate-limit.js';
-import { withTimeout, truncate, describeScope } from '../shared/util.js';
+import { withTimeout, describeScope } from '../shared/util.js';
 import { Semaphore } from '../shared/semaphore.js';
 import { REQUIRED_PARAMS, SEND_TARGET_FIELDS, hasValue } from './spec.js';
 import { fail, fromError, ok } from './response.js';
@@ -80,12 +80,13 @@ import { CACHE_DIR } from '../shared/paths.js';
      * 调用动作
      *
      * `origin` 是日志归属：谁发起了这次调用（`Plugin` / `Command` / `Adapter`）。
+     * `silent` 为真时不写出站日志，供 `/log` 这类「输出就是日志」的回复使用。
      *
      * @param {{ accountId?: string, action: string, params?: Record<string, any>, echo?: string,
-     *   origin?: string | null }} request
+     *   origin?: string | null, silent?: boolean }} request
      */
     async call(request) {
-        const { accountId, action, params = {}, echo, origin = null } = request ?? {};
+        const { accountId, action, params = {}, echo, origin = null, silent = false } = request ?? {};
 
         if (typeof action !== 'string' || !action) {
             return fail(RetCode.BAD_REQUEST, '动作名必须是非空字符串', echo);
@@ -172,7 +173,7 @@ import { CACHE_DIR } from '../shared/paths.js';
                 )
             );
             const normalized = normalizeResponse(response, echo);
-            if (normalized.status === 'ok') this.#log(action, account, payload);
+            if (normalized.status === 'ok') this.#log(action, account, payload, silent);
             return normalized;
         } catch (error) {
             logger.error(`动作 ${action} 执行失败: ${error instanceof Error ? error.message : error}`);
@@ -184,17 +185,24 @@ import { CACHE_DIR } from '../shared/paths.js';
      * 出站日志
      *
      * 只记 `send_message`；失败不在这里记（上面 catch 已有 error 日志）。
+     * `silent` 的内容来自日志本身（如 `/log`），只显示不落盘，否则会自我复制。
+     *
      * @param {string} action
      * @param {any} account
      * @param {Record<string, any>} params
+     * @param {boolean} [silent]
      */
-    #log(action, account, params) {
+    #log(action, account, params, silent = false) {
         if (action !== 'send_message') return;
 
         const self = account?.self?.user_id ?? '?';
         // 出站需要写出收件人，所以带 user_id
         const scope = describeScope(params);
-        const text = truncate(toLogText(params.message));
+        const text = toLogText(params.message);
+        if (silent) {
+            logger.display(`${self} -> ${scope}: ${text}`);
+            return;
+        }
         logger.info(`${self} -> ${scope}: ${text}`);
     }
 

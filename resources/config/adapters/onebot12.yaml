@@ -8,6 +8,9 @@
 #
 # 对接任意 OneBot v12 实现（Lagrange 等），四种通信方式全部支持。
 
+# 单条消息的字符上限。内置指令（如 /log）按它裁剪输出，超长消息在平台上可能整条发不出去
+message_max_chars: 4000
+
 # 通信方式：ws-client | ws-server | http | webhook
 transport: ws-client
 

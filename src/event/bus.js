@@ -1,4 +1,4 @@
-import { withTimeout, truncate, describeScope } from '../shared/util.js';
+import { withTimeout, describeScope } from '../shared/util.js';
 import { createMatcher } from './filter.js';
 import { Semaphore } from '../shared/semaphore.js';
 import { RetCode } from '../shared/retcode.js';
@@ -135,7 +135,7 @@ export class EventBus {
         // 对方已作为发送者出现在行首，私聊不再重复一遍 id
         const scope = describeScope(event, { includeUser: false });
         // 媒体一律给出可点开的来源（相对路径 / URL），不只写 [图片]
-        const text = truncate(toLogText(event.message));
+        const text = toLogText(event.message);
         logger.info(`${sender} -> ${self} (${scope}): ${text}`);
     }
 

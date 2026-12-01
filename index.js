@@ -13,7 +13,7 @@ import { exit, install } from './src/shared/lifecycle.js';
 await config.load();
 
 // 初始化日志
-logmanager.load(config.kernel.logLevel);
+logmanager.load(config.kernel.logLevel, config.kernel.logKeepDays);
 
 // 单实例：无条件终止所有同类旧进程，避免重复抢账号 / 重复处理消息
 const instance = new Instance();

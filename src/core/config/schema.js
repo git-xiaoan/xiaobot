@@ -154,6 +154,13 @@ export function expand(config) {
         if (instance.auto_discover !== undefined && typeof instance.auto_discover !== 'boolean') {
             errors.push(`${at}.auto_discover 必须是布尔值`);
         }
+        // 单条消息字符上限：内置指令（如 /log）按它裁剪输出。
+        // 适配器 yaml 没写时在此补齐，保证归一后的实例一定带有效值
+        if (instance.message_max_chars === undefined) {
+            instance.message_max_chars = 4000;
+        } else if (!(Number.isInteger(instance.message_max_chars) && instance.message_max_chars > 0)) {
+            errors.push(`${at}.message_max_chars 必须是正整数`);
+        }
         instances[name] = instance;
 
         for (const [position, account] of list.entries()) {
@@ -203,6 +210,11 @@ export function collectErrors(config) {
 
     const kernel = config.kernel ?? {};
     if (!isRecord(kernel)) errors.push('kernel 必须是对象');
+
+    if (isRecord(kernel) && kernel.log_keep_days !== undefined) {
+        const days = kernel.log_keep_days;
+        if (!(Number.isInteger(days) && days > 0)) errors.push('kernel.log_keep_days 必须是正整数');
+    }
 
     if (isRecord(kernel) && kernel.cache !== undefined) {
         const cache = kernel.cache;
@@ -304,6 +316,7 @@ export function normalize(config) {
         ...config,
         kernel: {
             logLevel: kernel.log_level ?? 'info',
+            logKeepDays: kernel.log_keep_days ?? 7,
             actionTimeout: kernel.action_timeout ?? 30_000,
             handlerTimeout: kernel.handler_timeout ?? 10_000,
             concurrency: {

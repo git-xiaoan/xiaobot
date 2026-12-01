@@ -100,11 +100,13 @@ test('平台名格式校验', () => {
 test('配置校验能一次列出多个错误', () => {
     const errors = collectErrors({
         adapters: { mock: { type: 'mock' } },
+        kernel: { log_keep_days: 0 },
         accounts: [
             { type: 'mock', accounts: [{ platform: 'QQ', user_id: '' }, { platform: 'qq' }] },
             { name: 'a', type: 'mock', accounts: [{ platform: 'mock', user_id: '1' }] },
             { name: 'a', type: 'mock', accounts: [] },
             { type: 'nope', accounts: [] },
+            { name: 'mock2', type: 'mock', message_max_chars: 0, accounts: [] },
         ],
         plugin: { plugins: { '': { enabled: 'yes' } } },
     });
@@ -133,6 +135,14 @@ test('配置校验能一次列出多个错误', () => {
         errors.some((error) => error.includes('enabled')),
         '插件策略校验'
     );
+    assert.ok(
+        errors.some((error) => error.includes('log_keep_days')),
+        '日志保留天数必须是正整数'
+    );
+    assert.ok(
+        errors.some((error) => error.includes('message_max_chars')),
+        '适配器消息上限必须是正整数'
+    );
 });
 
 test('配置校验通过后 normalize 出默认值，并把实例展开成账号', () => {
@@ -141,6 +151,7 @@ test('配置校验通过后 normalize 出默认值，并把实例展开成账号
         accounts: [{ type: 'mock', accounts: [{ platform: 'mock', user_id: '1' }] }],
     });
     assert.equal(config.kernel.logLevel, 'info');
+    assert.equal(config.kernel.logKeepDays, 7, '日志默认保留一周');
     assert.equal(config.kernel.actionTimeout, 30000);
     assert.equal(config.paths, undefined, '路径不进配置对象');
     assert.deepEqual(config.plugin.dirs, [PLUGINS_DIR], '插件目录固定，不可配置');
@@ -303,6 +314,7 @@ test('适配器默认值按类型名合并，实例继承后可逐字段覆盖',
         type: 'mock',
         name: 'mock',
         platform: 'mock', // 单账号实例从账号推导
+        message_max_chars: 4000, // 未配置时由归一补齐
     });
 });
 

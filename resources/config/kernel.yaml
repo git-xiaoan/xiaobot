@@ -9,7 +9,9 @@
 # 日志级别：trace | debug | info | warn | error | off
 log_level: info
 
-# 日志固定写到 data/logs
+# 日志固定写到 data/logs，按天滚动
+# 保留天数（含当天）：更早的滚动文件由 log4js 在滚动时删除
+log_keep_days: 7
 
 # 单个动作的默认超时（毫秒）
 action_timeout: 30000

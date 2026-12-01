@@ -65,7 +65,7 @@ log4js.addLayout(
  * - `load()` 幂等，重复调用直接返回；
  * - `load()` 把自身注册为日志单例的写入端。
  *
- * 输出位置固定：控制台 + `data/logs/xiaobot.log`（按天滚动）。
+ * 输出位置固定：控制台 + `data/logs/xiaobot.log`（按天滚动，保留 `keepDays` 天）。
  */
 export class LogManager {
     #loaded = false;
@@ -76,9 +76,10 @@ export class LogManager {
      * 初始化日志
      *
      * @param {string} [level] 日志级别，取 `kernel.logLevel`；`off` 表示完全静默（不写文件）
+     * @param {number} [keepDays] 日志保留天数，取 `kernel.logKeepDays`
      * @returns {this}
      */
-    load(level = 'info') {
+    load(level = 'info', keepDays) {
         if (this.#loaded) return this;
 
         /** @type {Record<string, any>} */
@@ -95,12 +96,16 @@ export class LogManager {
         if (level !== 'off') {
             const dir = LOGS_DIR;
             mkdirSync(dir, { recursive: true });
+            // 保留策略全权交给 log4js：它在滚动时按 numBackups 删掉旧文件
+            const keep = Number.isInteger(keepDays) && keepDays > 0 ? keepDays : 0;
             appenders.file = {
                 type: 'dateFile',
                 filename: `${dir}/xiaobot.log`,
                 pattern: 'yyyy-MM-dd',
                 keepFileExt: true,
                 compress: false,
+                // numBackups 不含当前文件，因此是 keepDays - 1（为 0 时只留当前文件）
+                numBackups: keep ? keep - 1 : undefined,
                 // 文件里不要颜色码，带上日期便于事后对齐阅读
                 layout: { type: 'xiaobot', withDate: true },
             };
@@ -109,10 +114,15 @@ export class LogManager {
 
         log4js.configure({
             appenders,
-            categories: { default: { appenders: active, level } },
+            categories: {
+                default: { appenders: active, level },
+                // 只显示不落盘：给「输出就是日志」的回显用（`/log`），见 `Logger.display`。
+                // 固定在 info：`/log` 不该因为把级别调成 warn 就查不到东西；off 时仍然静默
+                display: { appenders: ['console'], level: level === 'off' ? 'off' : 'info' },
+            },
         });
 
-        // 只有一个 category：日志不再按模块分流，归属写进内容
+        // 日志不再按模块分流，归属写进内容；两个 category 只是「是否落盘」的差别
         logger.use(this);
         this.#loaded = true;
         return this;
@@ -122,14 +132,17 @@ export class LogManager {
      * 写入一条日志（`Logger` 的 writer 接口）
      *
      * 注册了终端装饰器时，写前擦掉提示符行、写后重绘。
+     * `options.file === false` 时不落盘，只走控制台。
      *
      * @param {string} level
      * @param {string} message 已格式化的内容
+     * @param {{ file?: boolean }} [options]
      */
-    write(level, message) {
+    write(level, message, options = {}) {
+        const target = options.file === false ? log4js.getLogger('display') : log4js.getLogger();
         this.#terminal?.before?.();
         try {
-            log4js.getLogger()[level](message);
+            target[level](message);
         } finally {
             this.#terminal?.after?.();
         }

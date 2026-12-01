@@ -13,6 +13,7 @@
 - `App.#loadAdapters()` 根据 `config.instances` 创建实例，检查 `transport`、`multiplex` 和能力声明。
 - `init()` 只做本地准备；`start()` 建立连接；`onConnected()` 在连接日志之后执行；`stop()` 释放资源。
 - `capabilities` 声明 transports、detail types、message segments 和 actions。
+- `message_max_chars` 在 `adapters/<type>.yaml` 里声明该平台单条消息的字符上限（实例可覆盖，未写时归一补 4000）；内核指令（如 `/log`）按它裁剪输出，避免整条消息因超长发不出去。
 
 ## SPI 上下文
 

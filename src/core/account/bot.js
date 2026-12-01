@@ -50,11 +50,20 @@ export class Bot {
 
     /**
      * 通用动作调用，返回原始响应
+     *
+     * `options.silent` 为真时不写出站日志。
      * @param {string} action
      * @param {Record<string, any>} [params]
+     * @param {{ silent?: boolean }} [options]
      */
-    call(action, params = {}) {
-        return this.dispatcher.call({ accountId: this.accountId, action, params, origin: this.origin });
+    call(action, params = {}, options = {}) {
+        return this.dispatcher.call({
+            accountId: this.accountId,
+            action,
+            params,
+            origin: this.origin,
+            silent: options.silent === true,
+        });
     }
 
     /**
@@ -72,11 +81,14 @@ export class Bot {
 
     /**
      * 发送消息
+     *
+     * `options` 透传给动作调用，`silent` 时不写出站日志。
      * @param {{ detail_type: string, user_id?: string, group_id?: string, guild_id?: string, channel_id?: string }} target
      * @param {any} message
+     * @param {{ silent?: boolean }} [options]
      */
-    send(target, message) {
-        return this.call('send_message', { ...target, message });
+    send(target, message, options = {}) {
+        return this.call('send_message', { ...target, message }, options);
     }
 
     /** 发送私聊 */

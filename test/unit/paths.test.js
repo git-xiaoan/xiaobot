@@ -56,6 +56,7 @@ test('kernel 只保留真正的配置项', () => {
 
     assert.deepEqual(config.kernel, {
         logLevel: 'debug',
+        logKeepDays: 7,
         actionTimeout: 5000,
         handlerTimeout: 10_000,
         concurrency: { event: 8, action: 4 },
@@ -72,6 +73,7 @@ test('配置里写路径字段不生效', () => {
 
     assert.deepEqual(config.kernel, {
         logLevel: 'info',
+        logKeepDays: 7,
         actionTimeout: 30_000,
         handlerTimeout: 10_000,
         concurrency: { event: 64, action: 32 },

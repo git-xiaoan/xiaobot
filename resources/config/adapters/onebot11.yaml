@@ -8,6 +8,10 @@
 #
 # 对接 OneBot v11 实现（NapCat / go-cqhttp 等）。
 
+# 单条消息的字符上限。内置指令（如 /log）按它裁剪输出，超长消息在平台上可能整条发不出去
+# QQ 实现端单条文本通常在 4500 字符以内，取其下留余量
+message_max_chars: 4000
+
 # 通信方式：ws-client | http
 transport: ws-client
 

@@ -6,6 +6,10 @@
 # 需要改某一项时，把本文件拷贝到 config/adapters/discord.yaml 再改（同名逐字段合并）。
 # 这里不允许出现 type / name / accounts / enabled —— 它们属于实例。
 
+# 单条消息的字符上限。内置指令（如 /log）按它裁剪输出，超长消息在平台上可能整条发不出去
+# Discord 单条文本上限为 2000
+message_max_chars: 2000
+
 # 仅支持 gateway
 transport: gateway
 

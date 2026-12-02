@@ -104,7 +104,7 @@ export interface MessageTarget {
     channel_id?: string;
 }
 
-/** Bot 门面：动作名收敛器，见 `docs/main-flow.md` 出站走廊 */
+/** Bot 门面：动作名收敛器，见 `docs/architecture.md` 出站链路 */
 export interface Bot {
     readonly accountId: string;
     readonly self: { platform: string; user_id: string } | null;

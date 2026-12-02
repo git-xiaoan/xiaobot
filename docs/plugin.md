@@ -1,30 +1,16 @@
-> Current version: v2.0.0  
-> Source: `src/core/plugin/manager.js`, `instance.js`, `host.js`, `policy.js`, `broker.js`
-
 # 插件模块
 
-事件的形状、消息段结构、动作与响应格式见 [数据契约](./protocol.md)，这里只讲宿主编排与生命周期。
+每个插件独占一个 worker 线程，`PluginManager` 只做编排：发现、依赖排序、生命周期与蓝绿重载。
 
-## 职责
-
-插件模块负责扫描、清单解析、依赖排序、Worker 隔离、规则登记、动作调用、跨插件服务以及失败重试。`PluginManager` 只做编排，宿主与服务代理各自隔离。
-
-规则不订阅总线：装配时把每条规则报给 `PluginManager` 的全局触发表，命中后由宿主下发给插件线程执行，并等它回传「要不要继续传递」。
-
-## 启动与依赖
-
-- `discover(dirs)` 扫描插件目录并建立 `PluginInstance`。
-- 预加载插件代码后读取 `provides`、`inject`、`injectOptional`。
-- `resolveDependencies()` 报告缺失服务和依赖环。
-- 启用插件创建独占 `PluginHost` Worker，插件配置目录为 `config/<pluginId>/`。
+规则不订阅总线：装配时把每条规则报给全局触发表，命中后由宿主下发给插件线程执行，并等它回传「要不要继续传递」。
 
 ## 生命周期
 
-`resolved → loaded → started → active`；`active ⇄ paused`；停止或禁用进入 `draining → disabled/unloaded`。任意阶段失败进入 `failed`，按 `attempts=3`、指数退避和 `maxDelayMs=30000` 重试。
+`resolved → loaded → started → active`；`active ⇄ paused`；停用进入 `draining → disabled`，重载后旧代次进入 `unloaded`。任意阶段失败进入 `failed`，按 `attempts=3`、指数退避（1s 起，上限 30s）重试，用尽后停住不再自动重启。
 
-暂停由宿主控制：关掉事件入口后事件不再下发、插件自建定时器随之停摆，线程、模块与内存状态保留；跨插件服务照常可用，恢复不重跑 `onLoad` / `onStart`。
+暂停只停事件与 SDK 定时器，线程、模块与内存状态保留，跨插件服务照常可用；恢复不重跑 `onLoad` / `onStart`。插件自己 `setTimeout` 的定时器不归框架管，要在 `onPause` 里自行停止、`onResume` 里重建。
 
-协议上 `enabled` 只切事件闸门（蓝绿静音启动、停用前 drain），`pause` / `resume` 才对应插件的 `onPause` / `onResume`。恢复时宿主等 worker 回报 `resumed` 再开闸，事件不会在 `onResume` 执行期间到达；停用与蓝绿重载都不触发这两个钩子。
+协议上 `enabled` 只切事件闸门（蓝绿静音启动、停用前 drain），`pause` / `resume` 才对应插件的 `onPause` / `onResume`。恢复时宿主等 worker 回报 `resumed` 再开闸。
 
 ## 隔离
 
@@ -36,14 +22,16 @@ flowchart TD
     B --> C["预加载代码声明 provides/inject"]
     C --> D["解析依赖与策略"]
     D --> E{"enabled?"}
-    E -->|否| F["DISABLED"]
+    E -->|否| F["disabled"]
     E -->|是| G["创建 PluginHost Worker"]
-    G --> H["setup / onLoad / onStart"]
-    H --> I["ACTIVE：规则参与分发、调用动作、提供服务"]
+    G --> H["setup → onLoad → onStart"]
+    H --> I["active：规则参与分发、调用动作、提供服务"]
     I --> J{"pause / disable / reload / crash?"}
-    J -->|pause| K["PAUSED"]
-    J -->|disable| L["DRAINING → DISABLED"]
-    J -->|reload| M["新代次蓝绿切换"]
-    J -->|crash| N["FAILED → 退避重试"]
+    J -->|pause| K["paused<br/>线程与状态保留"]
+    J -->|disable| L["draining → disabled"]
+    J -->|reload| M["新代次接管，旧代次 unloaded"]
+    J -->|crash| N["failed → 退避重试"]
+    K -->|resume| I
+    N -->|重试用尽| O["停留在 failed"]
 ```
 

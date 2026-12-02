@@ -2,7 +2,7 @@
 
 面向插件作者的稳定 API。插件只应从 `xiaobot/sdk` 导入，不要依赖 `xiaobot/sdk/internal` 或框架内部文件。
 
-插件与框架之间的**数据契约**（事件、消息段、动作与响应）见 [`docs/protocol.md`](../docs/protocol.md)：它就是 OneBot v12。本文件只讲 SDK 怎么包装它。
+插件与框架之间的**数据契约**（事件、消息段、动作与响应）就是 OneBot v12，规范见 <https://12.onebot.dev/>。本文件只讲 SDK 怎么包装它。
 
 ## 1. 最小插件
 

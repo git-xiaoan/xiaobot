@@ -1,6 +1,6 @@
 {
     "name": "xiaobot",
-    "version": "0.1.0",
+    "version": "2.0.0",
     "packageManager": "pnpm@12.23.0",
     "author": "xiao-an",
     "description": "以 OneBot 12 为主协议的机器人框架",

@@ -11,6 +11,7 @@
 import { pathToFileURL } from 'node:url';
 import { join } from 'node:path';
 import { Event } from '../../src/event/event.js';
+import { Session } from '../../src/event/session.js';
 import { Bot } from '../../src/core/account/bot.js';
 import { seg } from '../../src/shared/message/segment.js';
 import { shotium } from './shotium/index.js';
@@ -204,6 +205,19 @@ export function createRuntime(io) {
         get: (id) => accountsSnapshot.find((account) => account.id === id) ?? null,
     };
 
+    /**
+     * 按会话平台找发送账号
+     *
+     * 必须指定账号：没给就是「不知道用哪个号」，返回 null 让会话不可用，
+     * 绝不按平台随便挑一个。指定时还要在线且平台匹配。
+     */
+    function resolveAccountOf(platform, accountId) {
+        if (!accountId) return null;
+        const found = accountsSnapshot.find((item) => item.id === accountId);
+        if (!found || !found.online || found.self?.platform !== platform) return null;
+        return found;
+    }
+
     function createBot(account) {
         if (!account?.id) return null;
         // 归属固定 Plugin
@@ -278,6 +292,26 @@ export function createRuntime(io) {
             return bot;
         },
 
+        /**
+         * 取会话（非事件路径用：定时提醒、主动发言）
+         *
+         * **必须给出账号**：没指定时视为不可用（`session.available === false`），
+         * 不会按平台挑一个。账号离线或平台不符同样不可用，调用方自行跳过。
+         *
+         * @param {string} key `group-qq-123` / `channel-qq-g_c` / `private-qq-456`
+         * @param {{ accountId?: string }} [options] 发送所用的账号
+         * @returns {Session}
+         */
+        session(key, options = {}) {
+            const descriptor = Session.parse(key);
+            if (!descriptor) throw new TypeError(`无效的会话标识: ${String(key)}`);
+            const account = resolveAccountOf(descriptor.platform, options.accountId);
+            return new Session(descriptor, {
+                bot: account ? createBot(account) : null,
+                accountId: account?.id ?? null,
+            });
+        },
+
         accounts() {
             return accountsSnapshot;
         },
@@ -318,7 +352,7 @@ export function createRuntime(io) {
         const entry = rules.byIndex(message.index);
         if (!entry) return false;
 
-        const session = new Event({
+        const event = new Event({
             event: message.event,
             meta: message.meta ?? {},
             bot: createBot(message.account),
@@ -328,13 +362,13 @@ export function createRuntime(io) {
         if (Array.isArray(message.match)) {
             const match = [...message.match];
             if (message.groups) match.groups = message.groups;
-            session.match = match;
-            session.args = message.groups ?? {};
-            session.matched = message.match[0] ?? '';
+            event.match = match;
+            event.args = message.groups ?? {};
+            event.matched = message.match[0] ?? '';
         }
 
         try {
-            return (await entry.handler(session)) === true;
+            return (await entry.handler(event)) === true;
         } catch (error) {
             reportPluginError(`处理事件 ${message.event?.id} 失败: ${format(error)}`);
             return false;

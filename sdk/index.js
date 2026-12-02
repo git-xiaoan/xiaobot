@@ -17,6 +17,7 @@
 
 export { Plugin } from './plugin.js';
 export { Event } from '../src/event/event.js';
+export { Session } from '../src/event/session.js';
 export { Bot } from '../src/core/account/bot.js';
 export { seg, createSegment } from '../src/shared/message/segment.js';
 export { extractText, toAltMessage } from '../src/shared/message/message.js';

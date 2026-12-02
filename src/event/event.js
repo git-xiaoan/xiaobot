@@ -1,6 +1,7 @@
 import { extractText, toAltMessage } from '../shared/message/message.js';
 import { RetCode } from '../shared/retcode.js';
 import { logger } from '../shared/logger/logger.js';
+import { Session } from './session.js';
 
 /**
  * 事件对象
@@ -11,6 +12,8 @@ import { logger } from '../shared/logger/logger.js';
  * 生命周期等于一次插件调用，不持有跨事件状态。
  */
 export class Event {
+    #session;
+
     /**
      * @param {{ event: any, meta?: any, bot: any, account?: any }} options
      */
@@ -20,6 +23,26 @@ export class Event {
         this.meta = meta;
         this.bot = bot;
         this.account = account;
+        this.#session = undefined;
+    }
+
+    /**
+     * 本次事件所属的会话
+     *
+     * `key` 是跨平台唯一的会话标识（`group-qq-123` 这类），可直接做存储键与文件名；
+     * 已经绑好本次事件的发送账号，`session.send()` 不会再找号。
+     * 事件不属于任何会话（如元事件）时为 `null`。
+     *
+     * @type {Session | null}
+     */
+    get session() {
+        if (this.#session === undefined) {
+            const descriptor = Session.parse(Session.keyOf(this.raw));
+            this.#session = descriptor
+                ? new Session(descriptor, { bot: this.bot, accountId: this.account?.id ?? null })
+                : null;
+        }
+        return this.#session;
     }
 
     get id() {
@@ -185,14 +208,24 @@ export class Event {
         return this.bot.send(target, message, options);
     }
 
-    /** 私聊发送 */
-    sendPrivate(userId, message) {
-        return this.bot.sendPrivate(userId, message);
+    /**
+     * 私聊发送
+     * @param {string|number} userId
+     * @param {any} message
+     * @param {{ silent?: boolean }} [options]
+     */
+    sendPrivate(userId, message, options = {}) {
+        return this.bot.sendPrivate(userId, message, options);
     }
 
-    /** 群聊发送 */
-    sendGroup(groupId, message) {
-        return this.bot.sendGroup(groupId, message);
+    /**
+     * 群聊发送
+     * @param {string|number} groupId
+     * @param {any} message
+     * @param {{ silent?: boolean }} [options]
+     */
+    sendGroup(groupId, message, options = {}) {
+        return this.bot.sendGroup(groupId, message, options);
     }
 
     /** 撤回指定消息 */

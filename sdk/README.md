@@ -196,6 +196,7 @@ async handle(e) {
 | `messageId` | 当前消息 ID |
 | `isMentioned` | 是否提及机器人或全体 |
 | `isPrivate` / `isGroup` / `isChannel` | 会话类型 |
+| `session` | 会话对象，见下 |
 | `replyTarget` | 自动推导的回复目标，没有目标时为 `null` |
 | `match` | 规则正则匹配结果 |
 | `args` | 正则命名捕获组 |
@@ -212,6 +213,24 @@ await e.recall(messageId);
 await e.getUser(userId);
 await e.getGroup(groupId);
 await e.getGroupMember(groupId, userId);
+```
+
+### 会话标识与发消息
+
+不要自己拼 `platform-groupId`：不同平台的同号群、同平台的群与好友都会重名。用 `e.session`，`key` 是跨平台唯一的会话标识（`group-qq-123` / `channel-qq-g1_c1` / `private-qq-456`），可直接当存储键与文件名。
+
+```js
+const { key, scope, platform, id, accountId, available } = e.session;
+// key 可直接当存储键与文件名，按它归档即可
+await e.session.send('直接发到这个会话');  // 已绑好本次事件的发送账号
+```
+
+定时提醒、主动发言这类没有事件对象的路径用 `this.ctx.session(key, { accountId })`：**必须给出账号**，不给或账号不可用就是 `available === false`，插件自行跳过。框架不会按平台挑一个账号，也不会换号。
+
+```js
+const s = this.ctx.session('group-qq-123', { accountId: 'qq-10000' });
+if (!s.available) return;                 // 没给账号 / 账号离线 / 平台不符
+await s.send('早安');
 ```
 
 `reply()` 没有可回复会话时返回失败响应，不会抛出异常。动作失败通常通过响应中的 `status`、`retcode` 和 `message` 表示。

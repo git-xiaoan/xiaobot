@@ -91,14 +91,37 @@ export class Bot {
         return this.call('send_message', { ...target, message }, options);
     }
 
-    /** 发送私聊 */
-    sendPrivate(userId, message) {
-        return this.send({ detail_type: 'private', user_id: String(userId) }, message);
+    /**
+     * 发送私聊
+     * @param {string|number} userId
+     * @param {any} message
+     * @param {{ silent?: boolean }} [options]
+     */
+    sendPrivate(userId, message, options = {}) {
+        return this.send({ detail_type: 'private', user_id: String(userId) }, message, options);
     }
 
-    /** 发送群聊 */
-    sendGroup(groupId, message) {
-        return this.send({ detail_type: 'group', group_id: String(groupId) }, message);
+    /**
+     * 发送群聊
+     * @param {string|number} groupId
+     * @param {any} message
+     * @param {{ silent?: boolean }} [options]
+     */
+    sendGroup(groupId, message, options = {}) {
+        return this.send({ detail_type: 'group', group_id: String(groupId) }, message, options);
+    }
+
+    /**
+     * 发送频道消息
+     * @param {string|number|null} guildId - 无 guild 概念时传 null
+     * @param {string|number} channelId
+     * @param {any} message
+     * @param {{ silent?: boolean }} [options]
+     */
+    sendChannel(guildId, channelId, message, options = {}) {
+        const target = { detail_type: 'channel', channel_id: String(channelId) };
+        if (guildId) target.guild_id = String(guildId);
+        return this.send(target, message, options);
     }
 
     /** 撤回消息 */

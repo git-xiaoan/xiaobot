@@ -120,8 +120,14 @@ export interface Bot {
     callExtension(action: string, params?: Record<string, unknown>): Promise<ActionResponse>;
 
     send(target: MessageTarget, message: unknown, options?: { silent?: boolean }): Promise<ActionResponse>;
-    sendPrivate(userId: string | number, message: unknown): Promise<ActionResponse>;
-    sendGroup(groupId: string | number, message: unknown): Promise<ActionResponse>;
+    sendPrivate(userId: string | number, message: unknown, options?: { silent?: boolean }): Promise<ActionResponse>;
+    sendGroup(groupId: string | number, message: unknown, options?: { silent?: boolean }): Promise<ActionResponse>;
+    sendChannel(
+        guildId: string | number | null,
+        channelId: string | number,
+        message: unknown,
+        options?: { silent?: boolean }
+    ): Promise<ActionResponse>;
     deleteMessage(messageId: string): Promise<ActionResponse>;
 
     getSelfInfo(): Promise<unknown>;
@@ -157,6 +163,59 @@ export interface RawEvent {
 }
 
 /**
+ * 会话
+ *
+ * `key` 是跨平台唯一的会话标识（`group-qq-123` 这类），可直接做存储键与文件名。
+ * 不含机器人身份：同一个群里两个机器人算同一个会话。
+ * `bot` 为 `null` 表示没有匹配的账号，不做任何回退。
+ *
+ * 标识的推导 / 解析 / 构造是静态方法，与实例无关。
+ */
+export class Session {
+    constructor(
+        descriptor: {
+            key: string;
+            scope: 'group' | 'channel' | 'private';
+            platform: string;
+            id: string;
+            guildId: string | null;
+        },
+        binding?: { bot?: Bot | null; accountId?: string | null }
+    );
+
+    /** 从事件推导会话标识；平台名或原生 ID 不合规范时返回 `null` */
+    static keyOf(event: RawEvent): string | null;
+    /** 解析会话标识；无法解析时返回 `null` */
+    static parse(key: string): {
+        key: string;
+        scope: 'group' | 'channel' | 'private';
+        platform: string;
+        id: string;
+        guildId: string | null;
+    } | null;
+    /** 由结构化字段构造会话标识；参数不合法时返回 `null` */
+    static build(spec: {
+        scope: 'group' | 'channel' | 'private';
+        platform: string;
+        id: string | number;
+        guildId?: string | number | null;
+    }): string | null;
+
+    readonly key: string;
+    readonly scope: 'group' | 'channel' | 'private';
+    readonly platform: string;
+    /** 群号 / 频道号 / 好友号 */
+    readonly id: string;
+    /** 仅频道有；无 guild 概念时为 `null` */
+    readonly guildId: string | null;
+    readonly accountId: string | null;
+    readonly bot: Bot | null;
+    readonly available: boolean;
+    /** 账号不可用时抛错，不静默换号 */
+    send(message: unknown, options?: { silent?: boolean }): Promise<ActionResponse>;
+}
+
+/**
  * 事件对象 `e`
  *
  * 无状态、一次性：生命周期等于一次插件调用，不承载跨事件数据。
@@ -189,7 +248,8 @@ export interface Event {
     readonly isPrivate: boolean;
     readonly isGroup: boolean;
     readonly isChannel: boolean;
-    /** 由事件里实际存在的会话 ID 推导，不按 detail_type */
+    /** 本次事件所属会话；元事件等不属于任何会话时为 `null` */
+    readonly session: Session | null;
     /**
      * 回复目标
      *
@@ -205,8 +265,8 @@ export interface Event {
     /** `silent` 为真时不写出站日志（`/log` 这类「输出就是日志」的回复用） */
     reply(message: unknown, options?: { quote?: boolean; silent?: boolean }): Promise<ActionResponse>;
     send(target: MessageTarget, message: unknown, options?: { silent?: boolean }): Promise<ActionResponse>;
-    sendPrivate(userId: string | number, message: unknown): Promise<ActionResponse>;
-    sendGroup(groupId: string | number, message: unknown): Promise<ActionResponse>;
+    sendPrivate(userId: string | number, message: unknown, options?: { silent?: boolean }): Promise<ActionResponse>;
+    sendGroup(groupId: string | number, message: unknown, options?: { silent?: boolean }): Promise<ActionResponse>;
     recall(messageId?: string): Promise<ActionResponse | null>;
 
     getUser(userId: string | number): Promise<unknown>;
@@ -405,6 +465,13 @@ export interface PluginContext {
 
     bot(accountId?: string): Bot;
     accounts(): AccountSnapshot[];
+    /**
+     * 取会话（非事件路径用：定时提醒、主动发言）
+     *
+     * **必须给出账号**：不传 `accountId` 就视为不可用（`available === false`），
+     * 不会按平台挑一个。账号离线或平台不符同样不可用，调用方自行跳过。
+     */
+    session(key: string, options?: { accountId?: string }): Session;
 }
 
 /** 插件清单（`package.json` 里的标识信息） */

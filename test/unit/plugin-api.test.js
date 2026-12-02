@@ -159,6 +159,66 @@ test('事件过滤器省略时匹配全部事件', () => {
     assert.equal(filter({ type: 'notice' }), true);
 });
 
+// ── 会话标识 ────────────────────────────────────────────────
+
+test('e.session 给出一致的会话标识与发送账号', async (t) => {
+    const source = `
+import { Plugin } from 'xiaobot/sdk';
+
+export default class Fixture extends Plugin {
+    constructor() {
+        super({ title: 'api-fixture', rule: [{ reg: '^#key$', fnc: 'show' }] });
+    }
+
+    async show(e) {
+        const s = e.session;
+        await e.reply([s.key, s.scope, s.platform, s.id, s.accountId, String(s.available)].join('|'));
+    }
+}
+`;
+    const { manager, eventBus, calls } = await makeManager(source);
+    t.after(() => manager.shutdown());
+
+    await manager.discover();
+    await manager.enable('api-fixture');
+
+    await eventBus.publish(messageEvent('#key'));
+    await expectText(calls, 'private-mock-20002|private|mock|20002|bot|true');
+});
+
+test('ctx.session 按 key 找到对应账号，找不到不换号', async (t) => {
+    const source = `
+import { Plugin } from 'xiaobot/sdk';
+
+export default class Fixture extends Plugin {
+    constructor() {
+        super({ title: 'api-fixture', rule: [{ reg: '^#session$', fnc: 'check' }] });
+    }
+
+    async check(e) {
+        const hit = this.ctx.session('private-mock-20002', { accountId: 'bot' });
+        const noAccount = this.ctx.session('private-mock-20002');
+        const wrongPlatform = this.ctx.session('private-qq-20002', { accountId: 'bot' });
+        await e.reply([
+            hit.available ? 'hit' : 'miss',
+            hit.accountId ?? '-',
+            noAccount.available ? 'hit' : 'miss',
+            wrongPlatform.available ? 'hit' : 'miss',
+        ].join('|'));
+    }
+}
+`;
+    const { manager, eventBus, calls } = await makeManager(source);
+    t.after(() => manager.shutdown());
+
+    await manager.discover();
+    await manager.enable('api-fixture');
+
+    await eventBus.publish(messageEvent('#session'));
+    // 不给账号 / 平台不匹配都不可用，绝不按平台挑一个
+    await expectText(calls, 'hit|bot|miss|miss');
+});
+
 // ── 规则匹配 ────────────────────────────────────────────────
 
 test('正则规则命中后可取捕获组与命名分组', async (t) => {

@@ -24,7 +24,7 @@ import { deployDefaults, PluginConfig, validateConfigDeclarations } from './conf
 import { applyPlugin, declarationsOf } from './declarations.js';
 import { runAppHooks } from '../plugin.js';
 import { WorkerStorage } from './storage.js';
-import { Timers } from './timers.js';
+import { Timers } from './timers/index.js';
 
 /** RPC 结果里的错误只需要一行摘要，不需要整段堆栈 */
 function format(value) {
@@ -144,13 +144,21 @@ export function createRuntime(io) {
     // ── 定时器 ──────────────────────────────────────────────
     // 本地创建、本地触发；定义落盘，暂停与重启后可还原
 
-    /** 按方法名找实现：模块方法已在构造期 bind，类方法这里补上 */
+    /**
+     * 按方法名找定时任务实现
+     *
+     * **只在插件入口类（第一个导出的类）上找**：多个类同名时不会静默选中某一个，
+     * 需要跨类调用时在入口类上包一层转发方法。
+     *
+     * 模块方法在构造期已挂到实例上，因此入口类自己的 `apps` 方法照常可用。
+     *
+     * @param {string} name
+     * @returns {Function | null}
+     */
     function resolveTimerHandler(name) {
-        for (const item of plugins) {
-            const fn = item?.[name];
-            if (typeof fn === 'function') return fn.bind(item);
-        }
-        return null;
+        const main = plugins[0];
+        const fn = main?.[name];
+        return typeof fn === 'function' ? fn.bind(main) : null;
     }
 
     const timers = new Timers({

@@ -44,8 +44,6 @@ export class Plugin {
      *   priority?: number,
      *   apps?: Array<PluginApp>,
      *   rule?: Array<{ reg: string | RegExp, fnc: string | Function, event?: string, priority?: number }>,
-     *   task?: Array<{ cron: string, fnc: string | Function, name?: string }>,
-     *   interval?: Array<{ ms: number, fnc: string | Function, name?: string }>,
      *   provides?: string[],
      *   inject?: string[],
      *   injectOptional?: string[],
@@ -159,8 +157,13 @@ export class Plugin {
      * 在本线程创建，回调也在本线程执行，`this` 是插件实例。任务定义会落盘，
      * 暂停、停用与进程重启后都能还原。
      *
-     * 第二参传方法名才能持久化（函数无法序列化，传函数只活在内存里并告警）。
-     * 停用插件时框架自动取消全部任务，需要提前取消时用返回的 `{ cancel() }`。
+     * 第一参数是任务 key：同一个 key 再次登记就是更新，所以 `onStart` 里
+     * 重复声明不会凭空多出任务。回调用方法名才能持久化，函数只活在内存里并告警。
+     *
+     * ```js
+     * this.timers.interval('heartbeat', 60_000, 'heartbeat', { label: '心跳' });
+     * this.timers.at('remind-a', when, 'remind', { data: { text: '开会' } });
+     * ```
      */
     get timers() {
         return this.ctx?.timers ?? null;

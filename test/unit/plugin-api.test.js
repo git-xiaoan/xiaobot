@@ -679,9 +679,10 @@ import { Plugin } from 'xiaobot/sdk';
 export default class Fixture extends Plugin {
     onStart() {
         this.timers.interval(
+            'tick',
             20,
             () => appendFileSync(path.join(this.ctx.configDir, 'ticks.log'), 'tick\\n'),
-            'tick'
+            { label: 'tick' }
         );
     }
 }

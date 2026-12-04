@@ -457,7 +457,7 @@ export default class PauseHook extends Plugin {
         super({ title: '暂停钩子' });
     }
     async onStart() {
-        this.timers.interval(20, 'tick', '节拍');
+        this.timers.interval('tick', 20, 'tick', { label: '节拍' });
     }
     onPause() {
         this.trace('pause');
@@ -616,7 +616,7 @@ export default class TimerFile extends Plugin {
         // 只声明一次：之后的启动不再注册，靠磁盘定义还原
         if (!this.ctx.storage.get('declared')) {
             this.ctx.storage.set('declared', true);
-            this.timers.interval(20, 'tick', '节拍');
+            this.timers.interval('tick', 20, 'tick', { label: '节拍' });
         }
     }
     tick() {
@@ -653,9 +653,18 @@ export default class TimerFile extends Plugin {
     await manager.discover();
     await manager.enable('t-timerfile');
     await waitFor(() => existsSync(file), { timeout: 5000, message: '任务定义应落盘' });
-    assert.deepEqual(JSON.parse(await readFile(file, 'utf8')), [
-        { kind: 'interval', ms: 20, key: 'tick', label: '节拍', persist: true },
-    ]);
+    assert.deepEqual(JSON.parse(await readFile(file, 'utf8')), {
+        tasks: [
+            {
+                key: 'tick',
+                handler: 'tick',
+                label: '节拍',
+                kind: 'interval',
+                ms: 20,
+                persist: true,
+            },
+        ],
+    });
 
     // 停用会释放线程，但定义留在磁盘
     await manager.disable('t-timerfile');

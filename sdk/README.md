@@ -58,8 +58,6 @@ super({
     priority: 5000,
     rule: [],
     apps: [],
-    task: [],
-    interval: [],
     configs: [],
     provides: [],
     inject: [],
@@ -75,8 +73,6 @@ super({
 | `priority` | 默认规则优先级，数值越小越先执行 |
 | `rule` | 插件类规则，格式 `{ reg, fnc, event?, priority? }` |
 | `apps` | 功能模块对象数组，模块规则使用 `rules` |
-| `task` | 定时任务数组，格式 `{ cron, fnc, name? }` |
-| `interval` | 间隔任务数组，格式 `{ ms, fnc, name? }` |
 | `configs` | 默认配置复制声明 `{ source, target }` |
 | `provides` | 提供的跨插件服务名 |
 | `inject` | 必需的跨插件服务名 |
@@ -354,16 +350,69 @@ this.ctx.storage.delete('count');
 ### 定时器
 
 ```js
-this.timers.interval(60_000, 'housekeep', '清理任务');
-this.timers.timeout(5_000, 'audit', '启动校验');
-this.timers.cron('0 0 8 * * *', 'morning', '早安播报');
+onStart() {
+    // key 是第一参数：同一个 key 再次登记就是更新
+    this.timers.interval('heartbeat', 60_000, 'heartbeat', { label: '心跳' });
+    this.timers.cron('morning', '0 0 8 * * *', 'morning', { label: '早安播报' });
+
+    // 一次性任务：绝对时刻 + 业务数据
+    this.timers.at('remind-a', new Date('2026-12-05T07:00:00'), 'remind', {
+        label: '提醒开会',
+        data: { text: '开会', sessionKey: 'group-qq-123' },
+    });
+}
+
+async remind(data) {
+    const session = this.ctx.session(data.sessionKey, { accountId: '10000' });
+    if (session.available) await session.send(data.text);
+}
 ```
 
-`interval(ms, handler)`、`timeout(ms, handler)` 要求 `ms` 为正数；`cron()` 使用 node-schedule 表达式。
+| 方法 | 定时规则 |
+| --- | --- |
+| `interval(key, ms, handler?, options?)` | 固定间隔 |
+| `timeout(key, ms, handler?, options?)` | `ms` 毫秒后（存绝对时刻） |
+| `at(key, when, handler?, options?)` | 指定时刻，`Date` 或时间戳 |
+| `cron(key, expression, handler?, options?)` | node-schedule 表达式 |
 
-第二个参数用**方法名**（不是闭包）：任务定义会持久化到 `data/timers/<插件ID>.json`，插件暂停、停用乃至进程重启后自动还原。传函数仍然可用，但只活在内存里，进程重启后不会恢复，启动时会告警。`timeout` 重启后按整段重新计时，不补跑已过期的部分。
+`options` 是 `{ label?, data? }`。`handler` 传**方法名**（可持久化）；传函数只活在内存里，进程重启后丢失并告警；省略时用 `key` 作方法名。
 
-插件停用时任务自动取消，也可使用返回句柄的 `cancel()`。`timers.pause()` / `resume()` 由框架在暂停/恢复时调用，插件通常不需要手动处理。
+**任务由 `key` 标识，同一个 `key` 再次登记即更新** —— 所以 `onStart` 重复执行不会凭空多出任务。需要同时挂多个同类任务时用不同的 `key`：
+
+```js
+this.timers.at('remind-a', t1, 'remind', { data: { text: '开会' } });
+this.timers.at('remind-b', t2, 'remind', { data: { text: '交作业' } });
+```
+
+定义落盘到 `data/timers/<插件ID>.json`，插件暂停、停用乃至进程重启后自动还原。恢复靠**方法名 + data**：函数不落盘，插件代码不变，方法名就能找回行为，`data` 还原业务上下文。
+
+**回调只在插件入口类（第一个导出的类）上找**，多个类同名时不会静默选中某一个。入口类自己的 `apps` 模块方法照常可用；要调用其它类的方法，在入口类上包一层转发：
+
+```js
+class Beta extends Plugin {
+    funA() { /* 真正的逻辑 */ }
+}
+
+class Alpha extends Plugin {
+    onStart() { this.timers.cron('daily', '0 0 8 * * *', 'timerFuncA'); }
+    timerFuncA() { /* 转发到 Beta 的逻辑，或直接实现 */ }
+}
+
+export default [Alpha, Beta];
+```
+
+找不到对应方法时任务跳过并告警，但记录**保留在磁盘**，改回方法名即可恢复。`list()` / `get()` 返回的概要里 `orphan: true` 表示这条记录找不到实现方法、不会触发（记录仍在磁盘上），做展示时应当过滤掉。
+
+- `timeout` / `at` 存的是绝对触发时刻，重启后按剩余时间重建；**已过期则丢弃**（不补发）
+- `cron` 表达式在恢复时失效的记录同样丢弃
+
+插件停用时任务自动取消。查询与管理：`list()` / `get(key)` / `has(key)` / `cancel(key)`。`list()` / `get()` 的第二参为 `true` 时带出 `data`：
+
+```js
+const mine = this.timers.list(true).filter((t) => t.data?.sessionKey === key);
+```
+
+备份导入后重建内存任务表用 `reload()`（只丢句柄与定义，不删记录文件），返回 `{ restored, dropped }`；整体重置用 `clear()`（连记录文件一起删）。`timers.pause()` / `resume()` 由框架在暂停/恢复时调用，插件通常不需要手动处理。
 
 ### HTML/图片渲染
 

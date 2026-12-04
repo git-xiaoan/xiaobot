@@ -404,24 +404,124 @@ export interface Disposable {
 
 /** 定时器句柄 */
 export interface TimerHandle {
-    cancel(): void;
+    /** 任务标识 */
+    readonly key: string;
+    /** 取消该任务 */
+    cancel(): boolean;
+}
+
+/** 登记定时任务的可选项 */
+export interface TimerOptions {
+    /** 日志与列表展示用的人类可读名 */
+    label?: string;
+    /** 回调入参，随任务落盘，触发时作为第一个参数交给回调 */
+    data?: unknown;
 }
 
 /**
  * 定时器
  *
- * 在插件自己的线程里创建，回调也在本线程执行。
+ * 在插件自己的线程里创建，回调也在本线程执行，`this` 绑定到插件实例。
  * 插件停用时框架自动 `dispose()`，不需要自己保存取消句柄。
+ *
+ * **任务由 key 标识，同一个 key 再次登记即更新**，所以 `onStart` 里声明式
+ * 创建天然幂等。回调用方法名（函数无法序列化，传函数只活在内存里）。
+ *
+ * **回调只在插件入口类（第一个导出的类）上找**：多个类同名时不会静默选中
+ * 某一个；要调用其它类的方法，在入口类上包一层转发方法。
+ *
+ * ```js
+ * onStart() {
+ *     this.timers.interval('heartbeat', 60_000, 'heartbeat', { label: '心跳' });
+ *     this.timers.at('remind-a', nextRunAt, 'remind', { data: { text: '开会' } });
+ * }
+ *
+ * remind(data) { console.log(data.text); }
+ * ```
  */
 export interface Timers {
-    /** 已登记且未触发的任务数 */
+    /** 活跃句柄数（暂停中为 0） */
     readonly size: number;
-    interval(ms: number, handler: () => unknown, label?: string): TimerHandle;
-    timeout(ms: number, handler: () => unknown, label?: string): TimerHandle;
+    /** 已登记的定义数（含暂停中与实现缺失的） */
+    readonly defined: number;
+
+    /**
+     * 固定间隔
+     * @param key 任务标识
+     * @param ms 间隔毫秒
+     * @param handler 方法名、函数，或直接给 options（此时回调用 key 作方法名）
+     */
+    interval(
+        key: string,
+        ms: number,
+        handler?: string | ((data?: unknown) => unknown) | TimerOptions,
+        options?: TimerOptions
+    ): TimerHandle;
+
+    /**
+     * 一次性延时
+     *
+     * 落盘存绝对触发时刻：进程重启后按剩余时间重建，已过期则丢弃。
+     */
+    timeout(
+        key: string,
+        ms: number,
+        handler?: string | ((data?: unknown) => unknown) | TimerOptions,
+        options?: TimerOptions
+    ): TimerHandle;
+
+    /** 指定时刻（一次性） */
+    at(
+        key: string,
+        when: Date | number,
+        handler?: string | ((data?: unknown) => unknown) | TimerOptions,
+        options?: TimerOptions
+    ): TimerHandle;
+
     /** cron 表达式：六段（含秒）或五段 */
-    cron(expression: string, handler: () => unknown, label?: string): TimerHandle;
+    cron(
+        key: string,
+        expression: string,
+        handler?: string | ((data?: unknown) => unknown) | TimerOptions,
+        options?: TimerOptions
+    ): TimerHandle;
+
+    /** 取一条任务概要；`includeData` 为真时带业务数据 */
+    get(key: string, includeData?: boolean): TimerInfo | null;
+    /** 列出全部任务概要；`includeData` 为真时带业务数据 */
+    list(includeData?: boolean): TimerInfo[];
+    /** 是否已登记该 key */
+    has(key: string): boolean;
+    /** 取消一条任务 */
+    cancel(key: string): boolean;
+    /** 按磁盘重建任务表（备份导入用；不删记录文件），暂停中不改变暂停状态 */
+    reload(): TimerReloadResult;
+    /** 清空全部任务并删除记录文件（整体重置用） */
+    clear(): Timers;
     /** 取消全部任务 */
     dispose(): void;
+}
+
+/** `reload()` 的结果 */
+export interface TimerReloadResult {
+    /** 读回且实现完整的任务数（实现缺失的记录不计；暂停中不剔除过期任务，不等于可触发数） */
+    restored: number;
+    /** 因过期或表达式失效被丢弃的任务数 */
+    dropped: number;
+}
+
+/** 任务概要 */
+export interface TimerInfo {
+    key: string;
+    handler: string | null;
+    label: string;
+    kind: 'interval' | 'timeout' | 'at' | 'cron';
+    /** 找不到实现方法：记录留在磁盘但不会触发 */
+    orphan: boolean;
+    /** 下次触发时刻；`interval` 无固定锚点，为 null */
+    nextRun: number | null;
+    /** 业务数据；仅在第二参为 `true` 时返回 */
+    data?: unknown;
 }
 
 // ── 上下文 ───────────────────────────────────────────────────
@@ -591,7 +691,7 @@ export interface PluginSpec {
      * 功能模块
      *
      * 纯对象，不实例化、没有独立生命周期：把规则 / 处理器 / 定时任务按功能
-     * 分组塞进来即可。规则的处理函数既能是类方法，也能来自模块的 `handlers`。
+     * 分组塞进来即可。规则的处理函数写在模块里（与方法同名），或者在插件类上。
      *
      * 想「一个文件一个模块」时用 `loadModules` 一次收齐：
      * `apps: await loadModules('./apps', { base: import.meta.url })`。
@@ -615,7 +715,7 @@ export interface PluginSpec {
  *
  * 就是 `export default { … }` 出来的普通对象：放在插件包 `apps/` 目录下，
  * 或在 `super({ apps: [...] })` 里直接声明。
- * 规则与定时任务里的 `fnc` 优先在 `handlers` 里找，其次找插件类的方法。
+ * 规则里的 `fnc` 与方法同名：类方法或模块方法都可以（两边重名会报错）。
  */
 export interface PluginApp {
     /** 插件列表里显示的子标题 */
@@ -624,10 +724,8 @@ export interface PluginApp {
     event?: string | string[];
     /** 本模块规则的默认优先级（优先级低于规则自身的 `priority`） */
     priority?: number;
-    /** 规则声明；处理器用 `handlers` 里的名字 */
+    /** 规则声明；处理器用模块里同名的方法 */
     rules?: RuleSpec[];
-    /** 处理器池：`this` 绑定到插件实例；不同模块之间重名会直接报错 */
-    handlers?: Record<string, (e: Event) => unknown>;
     provides?: string[];
     inject?: string[];
     injectOptional?: string[];

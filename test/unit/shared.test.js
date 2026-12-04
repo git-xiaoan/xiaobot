@@ -4,7 +4,7 @@ import { existsSync } from 'node:fs';
 import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { makeTempDir } from '../helpers/temp-dir.js';
-import { Timers } from '../../sdk/runtime/timers.js';
+import { Timers } from '../../sdk/runtime/timers/index.js';
 import { createStorage } from '../../src/shared/storage/index.js';
 import { truncate, describeScope, messageOf, withTimeout } from '../../src/shared/util.js';
 import { normalizeMessage, extractText, toAltMessage } from '../../src/shared/message/message.js';
@@ -21,44 +21,66 @@ test.before(() => logger.use({ write: () => {} }));
 test('interval / timeout 拒绝非正数间隔', () => {
     const timers = new Timers();
     for (const bad of [0, -1, NaN, Infinity, '100', undefined]) {
-        assert.throws(() => timers.interval(bad, () => {}), /间隔必须是正的有限数/, `interval(${bad})`);
-        assert.throws(() => timers.timeout(bad, () => {}), /间隔必须是正的有限数/, `timeout(${bad})`);
+        assert.throws(() => timers.interval('k', bad, () => {}), /间隔必须是正的有限数/, `interval(${bad})`);
+        assert.throws(() => timers.timeout('k', bad, () => {}), /间隔必须是正的有限数/, `timeout(${bad})`);
+    }
+    timers.dispose();
+});
+
+test('key 必须是非空字符串', () => {
+    const timers = new Timers();
+    for (const bad of ['', '   ', null, undefined, 1]) {
+        assert.throws(() => timers.interval(bad, 1000, () => {}), /需要非空字符串 key/);
     }
     timers.dispose();
 });
 
 test('非法 cron 表达式直接报错', () => {
     const timers = new Timers();
-    assert.throws(() => timers.cron('', () => {}), /cron 表达式必须是非空字符串/);
-    assert.throws(() => timers.cron('不是表达式', () => {}), /无效的 cron 表达式/);
+    assert.throws(() => timers.cron('k', '', () => {}), /cron 表达式必须是非空字符串/);
+    assert.throws(() => timers.cron('k', '不是表达式', () => {}), /无效的 cron 表达式/);
     timers.dispose();
 });
 
 test('cancel 幂等，dispose 清空全部任务', () => {
     const timers = new Timers();
-    const first = timers.interval(60_000, () => {});
-    timers.timeout(60_000, () => {});
+    const first = timers.interval('a', 60_000, () => {});
+    timers.timeout('b', 60_000, () => {});
     assert.equal(timers.size, 2);
 
     // 重复取消不应把别的任务一起抹掉
-    first.cancel();
-    first.cancel();
+    assert.equal(first.cancel(), true);
+    assert.equal(first.cancel(), false);
     assert.equal(timers.size, 1);
 
     timers.dispose();
     assert.equal(timers.size, 0);
 });
 
+test('同一个 key 再次登记即更新，不会重复创建', async () => {
+    const file = path.join(await makeTempDir('timers-'), 'timers.json');
+    const timers = new Timers({ file });
+
+    timers.interval('heartbeat', 60_000, () => {}, { label: '第一次' });
+    timers.interval('heartbeat', 30_000, () => {}, { label: '第二次' });
+
+    assert.equal(timers.defined, 1, '同一 key 只应有一条定义');
+    assert.equal(timers.size, 1, '同一 key 只应有一个句柄');
+    assert.equal(timers.get('heartbeat').label, '第二次', '后登记的覆盖前一条');
+    timers.dispose();
+});
+
 test('timeout 触发后自动出表', async () => {
     const timers = new Timers();
     let count = 0;
-    timers.timeout(5, () => {
+    timers.timeout('once', 5, () => {
         count += 1;
     });
 
     await new Promise((resolve) => setTimeout(resolve, 40));
     assert.equal(count, 1);
     assert.equal(timers.size, 0, '一次性任务触发后不应留在表里');
+    assert.equal(timers.defined, 0, '定义也应清出');
     timers.dispose();
 });
 
@@ -68,11 +90,12 @@ test('回调异常交给 onError，不中断进程', async () => {
     const timers = new Timers({ onError: (error, label) => errors.push([label, error.message]) });
 
     timers.timeout(
+        'boom',
         1,
         () => {
             throw new Error('boom');
         },
-        '测试任务'
+        { label: '测试任务' }
     );
 
     await new Promise((resolve) => setTimeout(resolve, 40));
@@ -84,7 +107,7 @@ test('暂停取消句柄但保留定义，恢复后重建', async () => {
     let count = 0;
     const timers = new Timers();
 
-    timers.interval(10, () => {
+    timers.interval('tick', 10, () => {
         count += 1;
     });
 
@@ -110,20 +133,23 @@ test('暂停取消句柄但保留定义，恢复后重建', async () => {
 test('方法名任务落盘，重启后按名字还原', async () => {
     const file = path.join(await makeTempDir('timers-'), 'timers.json');
 
-    /** @type {Array<string>} */
-    const fired = [];
-    const host = {
-        tick() {
-            fired.push('tick');
-        },
-    };
+    const host = { tick() {} };
     const resolve = (name) => (typeof host[name] === 'function' ? host[name].bind(host) : null);
 
     const first = new Timers({ resolve, file });
-    first.interval(60_000, 'tick', '心跳');
-    assert.deepEqual(JSON.parse(await readFile(file, 'utf8')), [
-        { kind: 'interval', ms: 60_000, key: 'tick', label: '心跳', persist: true },
-    ]);
+    first.interval('heartbeat', 60_000, 'tick', { label: '心跳' });
+    assert.deepEqual(JSON.parse(await readFile(file, 'utf8')), {
+        tasks: [
+            {
+                key: 'heartbeat',
+                handler: 'tick',
+                label: '心跳',
+                kind: 'interval',
+                ms: 60_000,
+                persist: true,
+            },
+        ],
+    });
     first.dispose();
 
     // 模拟进程重启：新实例读回定义并重建
@@ -142,7 +168,7 @@ test('函数任务不落盘，并给出告警', async () => {
 
     const file = path.join(await makeTempDir('timers-'), 'timers.json');
     const timers = new Timers({ file });
-    timers.interval(60_000, () => {}, '闭包任务');
+    timers.interval('closure', 60_000, () => {}, { label: '闭包任务' });
 
     assert.equal(existsSync(file), false, '函数任务不应写文件');
     assert.ok(
@@ -152,7 +178,7 @@ test('函数任务不落盘，并给出告警', async () => {
     timers.dispose();
 });
 
-test('持久化定义找不到实现时跳过并告警', async () => {
+test('持久化定义找不到实现时保留记录并告警', async () => {
     /** @type {string[]} */
     const warnings = [];
     logger.use({ write: (level, message) => warnings.push(`${level}:${message}`) });
@@ -161,16 +187,35 @@ test('持久化定义找不到实现时跳过并告警', async () => {
     const file = path.join(dir, 'timers.json');
     await writeFile(
         file,
-        JSON.stringify([{ kind: 'cron', expression: '0 0 8 * * *', key: 'gone', label: '已删除', persist: true }])
+        JSON.stringify({
+            tasks: [
+                {
+                    key: 'gone',
+                    handler: 'gone',
+                    label: '已删除',
+                    kind: 'cron',
+                    expression: '0 0 8 * * *',
+                    persist: true,
+                },
+            ],
+        })
     );
 
     const timers = new Timers({ file, resolve: () => null });
     timers.load();
-    assert.equal(timers.defined, 0, '实现不存在时不应登记');
+    assert.equal(timers.size, 0, '实现不存在时不应建句柄');
+    // 记录必须保留：否则下一次写入会把用户的任务永久洗掉
+    assert.equal(timers.defined, 1, '定义应保留在表里');
     assert.ok(
-        warnings.some((line) => line.includes('找不到实现 gone')),
+        warnings.some((line) => line.includes('找不到对应方法')),
         `应告警，实际：${warnings.join(' | ')}`
     );
+
+    timers.resume();
+    assert.equal(timers.size, 0, '恢复时也不能为它建句柄');
+    const saved = JSON.parse(await readFile(file, 'utf8'));
+    assert.equal(saved.tasks.length, 1, '磁盘上的记录不能被洗掉');
+    assert.equal(saved.tasks[0].key, 'gone');
     timers.dispose();
 });
 

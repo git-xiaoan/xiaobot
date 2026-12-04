@@ -71,7 +71,7 @@ function writeState(patch) {
  * 返回 `changed: true` 时磁盘已是新代码、内存仍是旧代码：调用方应尽快让位重启，
  * 这之后不要再触发新的模块加载。
  *
- * `force` 为真时（`/update force`）先探一次远端：确实有提交才把工作区改动
+ * `force` 为真时（`/update -f`）先探一次远端：确实有提交才把工作区改动
  * stash 备份再拉取。没拉到东西就不该挪走用户改动。
  *
  * @param {{ timeoutMs?: number, force?: boolean, probe?: Function, backup?: Function }} [options]

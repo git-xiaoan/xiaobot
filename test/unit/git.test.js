@@ -189,7 +189,7 @@ test('stash 把已跟踪与未跟踪改动都备份，工作区变干净', async
     assert.equal(existsSync(path.join(local, 'new.txt')), false, '未跟踪文件也应被收走');
 
     // 改动在 stash 里找得到
-    assert.match(git(local, 'stash', 'list'), /update force 前自动备份/);
+    assert.match(git(local, 'stash', 'list'), /强制更新前自动备份/);
 });
 
 test('stash 在干净工作区不创建条目', async (t) => {

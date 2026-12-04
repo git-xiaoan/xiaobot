@@ -45,7 +45,10 @@ const LOG_NAME_RE = /^xiaobot(?:\.[\d-]+)?\.log$/;
 export const commands = [
     {
         name: 'log',
-        usage: ['/log                      查看最新日志', '/log <关键字>             在历史日志中检索包含该关键字的行'],
+        usage: [
+            '/log                          查看最新日志',
+            '/log <关键字>                 在历史日志中检索包含该关键字的行',
+        ],
         handler: (session, args = []) => show(session, args),
     },
 ];

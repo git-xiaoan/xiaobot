@@ -82,14 +82,14 @@ export async function status(dir) {
 /**
  * 备份工作区改动到 stash
  *
- * `/update force` 拉取前调用：改动不丢，落在 stash 里可随时 `git stash list` 找回。
+ * 框架与插件的强制更新前调用：改动不丢，落在 stash 里可随时 `git stash list` 找回。
  * 没有改动时 git 不会创建 stash 条目，返回 `created: false`。
  *
  * @param {string} dir 仓库根目录
  * @returns {Promise<{ ok: boolean, reason?: string, detail?: string, created?: boolean }>}
  */
 export async function stash(dir) {
-    const result = await run(dir, ['stash', 'push', '--include-untracked', '-m', 'xiaobot: /update force 前自动备份']);
+    const result = await run(dir, ['stash', 'push', '--include-untracked', '-m', 'xiaobot: 强制更新前自动备份']);
     if (!result.ok) {
         return { ok: false, reason: describe(result.stderr, '备份工作区改动失败'), detail: firstLine(result.stderr) };
     }
@@ -127,7 +127,7 @@ async function precheck(dir) {
 /**
  * 探测远端是否领先（只 fetch，不改工作区）
  *
- * 与 `pull` 的前置检查不同：**不要求工作区干净**。`/update force` 要先问
+ * 与 `pull` 的前置检查不同：**不要求工作区干净**。强制更新要先问
  * 「值不值得 stash 掉用户改动」，这一步必须在 stash 之前做。
  *
  * @param {string} dir 仓库根目录

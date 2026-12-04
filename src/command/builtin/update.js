@@ -1,5 +1,6 @@
 import { isUpdating, notifyOf, pullFrame, startUpdater } from '../../core/update.js';
 import { logger } from '../../shared/logger/logger.js';
+import { splitForceFlag } from '../../shared/util.js';
 import * as lifecycle from '../../shared/lifecycle.js';
 import { background, createLock } from '../job.js';
 
@@ -19,10 +20,10 @@ export const commands = [
     {
         name: 'update',
         usage: [
-            '/update                   拉取框架更新并重启',
-            '/update force             本地改动先备份到 stash，再强制拉取并重启',
+            '/update                       拉取框架更新并重启',
+            '/update -f                    本地改动先备份到 stash，再强制拉取并重启',
         ],
-        handler: (session, args) => updateFrame(session, { force: args[0] === 'force' }),
+        handler: (session, args) => updateFrame(session, { force: splitForceFlag(args).force }),
     },
 ];
 
@@ -32,7 +33,7 @@ export const commands = [
  * @param {any} session
  * @param {{ pull?: Function, start?: Function, exit?: Function, updating?: Function,
  *   force?: boolean }} [deps]
- *   外部依赖可注入，供测试替换；默认用真实实现。`force` 对应 `/update force`
+ *   外部依赖可注入，供测试替换；默认用真实实现。`force` 对应 `/update -f`
  * @returns {Promise<void>}
  */
 export async function updateFrame(session, deps = {}) {

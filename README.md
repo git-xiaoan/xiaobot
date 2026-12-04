@@ -68,16 +68,19 @@ node .
 | `/log` | 查看最新日志 |
 | `/log <关键字>` | 在历史日志中检索包含该关键字的行 |
 | `/update` | 拉取框架更新，有变化则重启 |
-| `/update force` | 本地改动先备份到 stash，再强制拉取并重启 |
+| `/update -f` | 本地改动先备份到 stash，再强制拉取并重启 |
 | `/plugin` | 列出全部插件（等同 `/plugin list`） |
 | `/plugin list` | 列出全部插件 |
-| `/plugin info <id>` | 单个插件详情 |
-| `/plugin enable <id>` | 启用 |
-| `/plugin disable <id>` | 禁用（释放线程） |
-| `/plugin pause <id>` | 暂停（保留内存状态） |
-| `/plugin resume <id>` | 恢复 |
-| `/plugin restart <id>` | 重载（蓝绿切换，代次 +1） |
-| `/plugin update <id\|all>` | 拉取插件更新，有变化则重载 |
+| `/plugin info <name>` | 单个插件详情 |
+| `/plugin enable <name>` | 启用 |
+| `/plugin disable <name>` | 禁用（释放线程） |
+| `/plugin pause <name>` | 暂停（保留内存状态） |
+| `/plugin resume <name>` | 恢复 |
+| `/plugin restart <name>` | 重载（蓝绿切换，代次 +1） |
+| `/plugin update <name\|all>` | 拉取插件更新，有变化则重载 |
+| `/plugin update <name\|all> -f` | 本地改动先备份到 stash，再强制拉取 |
+
+`<name>` 是插件目录名（如 `aichat-plugin`），`/plugin list` 可以看到。强制更新的 `-f` 也可写作 `-force`、`--force`，备份可用 `git stash list` 查看。
 
 ## 4. 插件开发
 

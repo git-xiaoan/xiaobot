@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { TriggerTable } from '../../src/event/trigger-table.js';
 import { CommandRegistry } from '../../src/command/registry.js';
 import { registerKernelCommands } from '../../src/command/kernel.js';
-import { restart } from '../../src/command/builtin/system.js';
+import { formatStatus, restart } from '../../src/command/builtin/system.js';
 import { AccountManager } from '../../src/core/account/manager.js';
 import { collectErrors, normalize } from '../../src/core/config/schema.js';
 
@@ -59,6 +59,8 @@ function fakePlugins(records) {
         state,
         generation,
         error: null,
+        // 与 PluginInstance.summary() 一致：active 与 started 都算运行中
+        running: state === 'active' || state === 'started',
         manifest: {
             id,
             name: id,
@@ -227,6 +229,13 @@ test('未知插件统一回「插件不存在」，不落到执行失败', async
     assert.match(textOf(sent[0]), /插件不存在：missing/);
 });
 
+test('/plugin update 的 -f 开关不混进插件名', async () => {
+    const { say, sent } = await setup();
+    // 开关被当名字的一部分就会回「插件不存在：missing -f」
+    await say('/plugin update missing -f');
+    assert.match(textOf(sent[0]), /插件不存在：missing$/);
+});
+
 // ── /status 与 /help ──────────────────────────────────────
 
 test('/status 输出框架版本、内存与运行对象', async () => {
@@ -236,12 +245,82 @@ test('/status 输出框架版本、内存与运行对象', async () => {
     const text = textOf(sent[0]);
     assert.match(text, /xiaobot v/, '应含框架版本');
     assert.match(text, new RegExp(`node ${process.version.replace(/\./g, '\\.')}`), '应含 node 版本');
-    assert.match(text, /CPU/, '应含 CPU');
-    assert.match(text, /内存/, '应含内存');
-    assert.match(text, /运行 .*·  PID/, '应含运行时长与 PID');
-    assert.match(text, /适配器 1 个/, '应从 app.adapters 取实例数');
-    assert.match(text, /账号 \d+\/1 在线/, '应统计在线账号');
-    assert.match(text, /插件 2 个（运行 1 · 失败 0）/, '应统计插件状态');
+    assert.match(text, /CPU\s+[\d.]+%/, '应含 CPU');
+    assert.match(text, /内存\s+\d+MB/, '应含 RSS');
+    assert.match(text, /堆\s+\d+MB\/\d+MB/, '应含堆用量与堆上限');
+    assert.match(text, /外部\s+\d+MB/, '应含堆外内存');
+    assert.match(text, /已运行 \d/, '应含运行时长');
+    assert.match(text, /PID \d+/, '应含 PID');
+    assert.match(text, /适配\s+1个/, '应统计适配器数');
+    assert.match(text, /账号\s+\d+\/1/, '应统计在线账号');
+    assert.match(text, /插件\s+2个/, '应统计插件总数');
+    // example 是 active、other 是 disabled，数字必须对上，不能用 \d+ 蒙过去
+    assert.match(text, /运1 停0 禁1 败0/, '状态明细要与假数据一致');
+});
+
+test('/status 存在过渡态时用「其他」补齐，令明细之和等于总数', () => {
+    const states = ['active', 'started', 'loaded', 'resolved', 'paused', 'disabled', 'failed'];
+    const app = {
+        adapters: new Map([['mock', {}]]),
+        accounts: { list: () => [{ status: 'online', online: true }] },
+        plugins: {
+            list: () =>
+                states.map((state) => ({
+                    id: `p-${state}`,
+                    state,
+                    running: state === 'active' || state === 'started',
+                })),
+        },
+    };
+
+    const text = formatStatus(app);
+    // 运2（active+started）停1 禁1 败1，其余 loaded/resolved 归入「其他2」
+    assert.match(text, /运2 停1 禁1 败1 其他2/, `实际输出：${text}`);
+
+    // 明细之和必须等于总数
+    const detail = text.match(/运(\d+) 停(\d+) 禁(\d+) 败(\d+) 其他(\d+)/);
+    const sum = detail.slice(1).reduce((n, v) => n + Number(v), 0);
+    assert.equal(sum, states.length, '各状态之和应等于插件总数');
+});
+
+test('/status 失败插件只列前 5 个，并提示总数', () => {
+    const failed = ['p1', 'p2', 'p3', 'p4', 'p5', 'p6', 'p7'];
+    const app = {
+        adapters: new Map([['mock', {}]]),
+        accounts: { list: () => [{ status: 'online', online: true }] },
+        plugins: { list: () => failed.map((id) => ({ id, state: 'failed', running: false })) },
+    };
+
+    const text = formatStatus(app);
+    assert.match(text, /✕ p1/);
+    assert.match(text, /✕ p5/);
+    assert.doesNotMatch(text, /✕ p6/, '第 6 个起不逐个列');
+    assert.match(text, /共 7 个，见 \/plugin list/, '超出的用一行提示');
+});
+
+test('/status 插件名超宽时截断，用 *** 标记', () => {
+    const app = {
+        adapters: new Map([['mock', {}]]),
+        accounts: { list: () => [{ status: 'online', online: true }] },
+        plugins: {
+            list: () => [
+                { id: 'a-very-long-plugin-name-with-forty-chars-xyz', state: 'failed', running: false },
+                { id: '这是一个名字非常非常长的插件名称啊啊啊啊', state: 'failed', running: false },
+                { id: 'ok', state: 'failed', running: false },
+            ],
+        },
+    };
+
+    const text = formatStatus(app);
+    assert.match(text, /✕ a-very-long-plugin-name-w\*\*\*/, '长英文名截断后补 ***');
+    assert.match(text, /✕ 这是一个名字非常非常长的\*\*\*/, '中文按显示宽度算，不按字符数');
+    assert.match(text, /✕ ok$/, '短名原样输出，不加 ***');
+
+    // 每行都不许超过 15 个中文字符（30 个半角宽度）
+    const widthOf = (line) => [...line].reduce((n, ch) => n + (ch.charCodeAt(0) > 0x2e80 ? 2 : 1), 0);
+    for (const line of text.split('\n')) {
+        assert.ok(widthOf(line) <= 30, `超宽：${widthOf(line)} | ${line}`);
+    }
 });
 
 test('/help 覆盖全部已注册指令', async () => {
@@ -304,7 +383,11 @@ test('/restart 把触发位置交给助手，重启后原处播报', async () =>
         else process.env.pm_id = prevPmId;
     }
 
-    assert.deepEqual(received, { notify: { accountId: 'qq-10000', sessionKey: 'group-mock-10001' } }, '重启只传触发位置');
+    assert.deepEqual(
+        received,
+        { notify: { accountId: 'qq-10000', sessionKey: 'group-mock-10001' } },
+        '重启只传触发位置'
+    );
 });
 
 test('owner 跟着账号走：归一化去空去重，非法写法被拒绝', () => {

@@ -8,6 +8,23 @@ export function newId() {
     return ulid();
 }
 
+/** 强制更新开关：三种写法等价 */
+const FORCE_FLAGS = new Set(['-f', '-force', '--force']);
+
+/**
+ * 拆出强制更新开关
+ *
+ * 开关可出现在参数任意位置，返回去掉开关后的剩余参数与是否要求强制更新。
+ * `/update` 与 `/plugin update` 共用同一套写法。
+ *
+ * @param {string[]} [args]
+ * @returns {{ force: boolean, rest: string[] }}
+ */
+export function splitForceFlag(args = []) {
+    const rest = args.filter((arg) => !FORCE_FLAGS.has(arg));
+    return { force: rest.length !== args.length, rest };
+}
+
 /**
  * 给 Promise 加超时
  *

@@ -1,6 +1,6 @@
 import { formatPluginReport, pullPlugins } from '../../core/plugin/update.js';
 import { logger } from '../../shared/logger/logger.js';
-import { messageOf } from '../../shared/util.js';
+import { messageOf, splitForceFlag } from '../../shared/util.js';
 import { background, createLock } from '../job.js';
 
 /**
@@ -46,15 +46,16 @@ export const commands = [
     {
         name: 'plugin',
         usage: [
-            '/plugin                   列出全部插件',
-            '/plugin list              同上',
-            '/plugin info <id>         单个插件详情',
-            '/plugin enable <id>       启用',
-            '/plugin disable <id>      禁用（释放线程）',
-            '/plugin pause <id>        暂停（保留内存状态）',
-            '/plugin resume <id>       恢复',
-            '/plugin restart <id>      重载（蓝绿切换，代次 +1）',
-            '/plugin update <id|all>   拉取更新，有变化则重载',
+            '/plugin                       列出全部插件',
+            '/plugin list                  同上',
+            '/plugin info <name>           单个插件详情',
+            '/plugin enable <name>         启用',
+            '/plugin disable <name>        禁用（释放线程）',
+            '/plugin pause <name>          暂停（保留内存状态）',
+            '/plugin resume <name>         恢复',
+            '/plugin restart <name>        重载（蓝绿切换，代次 +1）',
+            '/plugin update <name|all>     拉取更新，有变化则重载',
+            '/plugin update <name|all> -f  本地改动先备份到 stash，再强制拉取',
         ],
         handler: run,
     },
@@ -69,14 +70,16 @@ export const commands = [
 async function run(session, args, { app }) {
     const [verb = 'list', ...rest] = args;
     const action = VERBS.get(String(verb).toLowerCase());
-    const id = rest.join(' ').trim();
+    // 开关可出现在任意位置：先摘掉再拼插件名
+    const { force, rest: names } = splitForceFlag(rest);
+    const id = names.join(' ').trim();
 
     if (!action) {
         await session.reply(usageText());
         return;
     }
     if (action.kind !== 'list' && !id) {
-        await session.reply(`用法：/plugin ${verb} <插件 ID>`);
+        await session.reply(`用法：/plugin ${verb} <插件名>`);
         return;
     }
 
@@ -90,7 +93,7 @@ async function run(session, args, { app }) {
         return;
     }
     if (action.kind === 'update') {
-        await updatePlugins(session, plugins, id);
+        await updatePlugins(session, plugins, id, undefined, force);
         return;
     }
 
@@ -112,15 +115,16 @@ function usageText() {
 /**
  * 更新插件：拉取 → 重载有变化的
  *
- * `all` 更新全部已发现的插件；单个 ID 只更新那一个。
+ * `all` 更新全部已发现的插件；单个插件名只更新那一个。
  * 拉取失败的插件保留旧实例，不影响其它插件。
  *
  * @param {any} session
  * @param {any} plugins
- * @param {string} target 插件 ID 或 `all`
+ * @param {string} target 插件名或 `all`
  * @param {typeof pullPlugins} [pullFn] 可注入，供测试
+ * @param {boolean} [force] 先备份工作区改动再拉取
  */
-export async function updatePlugins(session, plugins, target, pullFn = pullPlugins) {
+export async function updatePlugins(session, plugins, target, pullFn = pullPlugins, force = false) {
     if (!updating.tryAcquire()) {
         await session.reply('插件更新进行中');
         return;
@@ -146,7 +150,7 @@ export async function updatePlugins(session, plugins, target, pullFn = pullPlugi
     background(async () => {
         try {
             await session.reply(`正在拉取更新：${all ? `全部 ${targets.length} 个插件` : target}`);
-            const result = await pullFn(targets);
+            const result = await pullFn(targets, { force });
             await session.reply(formatPluginReport(result));
 
             // 只在代码确实变了才重载，避免无谓的线程重建

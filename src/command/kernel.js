@@ -55,6 +55,6 @@ export function formatHelp() {
             }
         }
     }
-    lines.push('', '· /help                     显示本帮助');
+    lines.push('', '· /help                         显示本帮助');
     return lines.join('\n');
 }

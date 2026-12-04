@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { updateFrame } from '../../src/command/builtin/update.js';
 import { updatePlugins } from '../../src/command/builtin/plugin.js';
 import { whenIdle } from '../../src/command/job.js';
+import { splitForceFlag } from '../../src/shared/util.js';
 
 /** 收集回复的假会话 */
 function fakeSession() {
@@ -293,10 +294,14 @@ test('框架更新：拉取成功但重启没触发时明确告知，不让代�
     });
     await whenIdle();
 
-    assert.deepEqual(session.replies, ['共 8 个提交待更新（main）', '已完成更新，正在重启.....', '代码已更新，但重启未能触发，请手动重启']);
+    assert.deepEqual(session.replies, [
+        '共 8 个提交待更新（main）',
+        '已完成更新，正在重启.....',
+        '代码已更新，但重启未能触发，请手动重启',
+    ]);
 });
 
-test('框架更新：/update force 把 force 交给拉取，并告知备份位置', async (t) => {
+test('框架更新：/update -f 把 force 交给拉取，并告知备份位置', async (t) => {
     let received = null;
     const session = fakeSession();
     t.after(() => whenIdle());
@@ -342,14 +347,42 @@ test('框架更新：强制更新后拉取失败，仍告知改动在 stash 里'
     await updateFrame(session, {
         ...idle(),
         force: true,
-        pull: async () => ({ ok: false, reason: '本地与远端已分叉', stashed: true, summary: '更新失败：本地与远端已分叉' }),
+        pull: async () => ({
+            ok: false,
+            reason: '本地与远端已分叉',
+            stashed: true,
+            summary: '更新失败：本地与远端已分叉',
+        }),
         start: () => {
             throw new Error('不该拉起助手');
         },
     });
     await whenIdle();
 
-    assert.deepEqual(session.replies, ['更新失败：本地与远端已分叉', '本地改动已备份到 git stash（git stash list 可查看）']);
+    assert.deepEqual(session.replies, [
+        '更新失败：本地与远端已分叉',
+        '本地改动已备份到 git stash（git stash list 可查看）',
+    ]);
+});
+
+test('强制更新开关：-f / -force / --force 等价，其它写法不算', () => {
+    for (const flag of ['-f', '-force', '--force']) {
+        const { force, rest } = splitForceFlag([flag]);
+        assert.equal(force, true, `${flag} 应视为强制更新`);
+        assert.deepEqual(rest, [], '开关本身不进剩余参数');
+    }
+
+    // 开关出现在任意位置都能识别，且不影响其它参数
+    assert.deepEqual(splitForceFlag(['example', '-f']), { force: true, rest: ['example'] });
+    assert.deepEqual(splitForceFlag(['-f', 'all']), { force: true, rest: ['all'] });
+
+    for (const args of [[], ['force'], ['-F'], ['--forc']]) {
+        assert.deepEqual(
+            splitForceFlag(args),
+            { force: false, rest: args },
+            `${JSON.stringify(args)} 不应视为强制更新`
+        );
+    }
 });
 
 test('插件更新：单个插件拉取成功后重载', async (t) => {
@@ -383,6 +416,53 @@ test('插件更新：已是最新时不重载', async (t) => {
 
     assert.deepEqual(plugins.reloaded, []);
     assert.ok(session.replies[1].includes('○ a 已是最新'));
+});
+
+test('插件更新：-f 透传给拉取，报告里注明备份', async (t) => {
+    const session = fakeSession();
+    const plugins = fakePlugins(['a']);
+    let received = null;
+    t.after(() => whenIdle());
+
+    await updatePlugins(
+        session,
+        plugins,
+        'a',
+        async (targets, options) => {
+            received = options;
+            return {
+                updated: [{ id: 'a', changed: true, commits: 2, branch: 'main', stashed: true }],
+                skipped: [],
+                failed: [],
+            };
+        },
+        true
+    );
+    await whenIdle();
+
+    assert.equal(received.force, true, 'force 必须交给 pullPlugins');
+    assert.ok(session.replies[1].includes('● a 已更新（2 个提交，本地改动已备份到 stash）'));
+});
+
+test('插件更新：失败时也注明改动已在 stash 里', async (t) => {
+    const session = fakeSession();
+    const plugins = fakePlugins(['a']);
+    t.after(() => whenIdle());
+
+    await updatePlugins(
+        session,
+        plugins,
+        'a',
+        async () => ({
+            updated: [],
+            skipped: [],
+            failed: [{ id: 'a', reason: '本地与远端已分叉', stashed: true }],
+        }),
+        true
+    );
+    await whenIdle();
+
+    assert.ok(session.replies[1].includes('✕ a 失败：本地与远端已分叉，本地改动已备份到 stash'));
 });
 
 test('插件更新：非独立仓库记为跳过，不重载也不报错', async (t) => {

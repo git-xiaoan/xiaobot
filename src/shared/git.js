@@ -80,6 +80,24 @@ export async function status(dir) {
 }
 
 /**
+ * 备份工作区改动到 stash
+ *
+ * `/update force` 拉取前调用：改动不丢，落在 stash 里可随时 `git stash list` 找回。
+ * 没有改动时 git 不会创建 stash 条目，返回 `created: false`。
+ *
+ * @param {string} dir 仓库根目录
+ * @returns {Promise<{ ok: boolean, reason?: string, detail?: string, created?: boolean }>}
+ */
+export async function stash(dir) {
+    const result = await run(dir, ['stash', 'push', '--include-untracked', '-m', 'xiaobot: /update force 前自动备份']);
+    if (!result.ok) {
+        return { ok: false, reason: describe(result.stderr, '备份工作区改动失败'), detail: firstLine(result.stderr) };
+    }
+    // 无改动时输出 "No local changes to save"
+    return { ok: true, created: !/No local changes to save/i.test(result.stdout) };
+}
+
+/**
  * 拉取前置检查：目录存在、是仓库根、有上游、工作区干净
  * @param {string} dir
  * @returns {Promise<{ ok: boolean, reason?: string, detail?: string, info?: any }>}
@@ -107,40 +125,46 @@ async function precheck(dir) {
 }
 
 /**
- * 只探测：fetch 远端并算出落后多少个提交，**不改工作区**
+ * 探测远端是否领先（只 fetch，不改工作区）
  *
- * 供「先告诉用户有没有更新、再决定要不要重启」的流程用。
- * fetch 只更新远端跟踪分支，本地分支与工作区都不会被动。
+ * 与 `pull` 的前置检查不同：**不要求工作区干净**。`/update force` 要先问
+ * 「值不值得 stash 掉用户改动」，这一步必须在 stash 之前做。
  *
- * @param {string} dir
+ * @param {string} dir 仓库根目录
  * @param {{ timeoutMs?: number }} [options]
  * @returns {Promise<{ ok: boolean, reason?: string, detail?: string, branch?: string,
- *   behind?: number, head?: string, target?: string, changed?: boolean }>}
+ *   commits?: number, head?: string, changed?: boolean }>}
  */
-export async function check(dir, options = {}) {
-    const pre = await precheck(dir);
-    if (!pre.ok) return { ok: false, reason: pre.reason, detail: pre.detail };
+export async function behind(dir, options = {}) {
+    if (!existsSync(dir)) return { ok: false, reason: `目录不存在: ${dir}` };
+    if (!(await isRepo(dir))) {
+        return { ok: false, reason: '不是独立的 git 仓库（属于上层仓库，请随上层一起更新）' };
+    }
+
+    const info = await status(dir);
+    if (info.failed) return { ok: false, reason: '无法读取仓库状态（git status 执行失败）' };
+    if (!info.upstream) {
+        return { ok: false, reason: `分支 ${info.branch || '(未知)'} 没有配置上游分支，无法拉取` };
+    }
 
     const fetched = await run(dir, ['fetch', '--prune'], options.timeoutMs ?? GIT_TIMEOUT_MS);
     if (!fetched.ok) {
         const reason = fetched.timedOut
             ? `探测超时（${Math.round((options.timeoutMs ?? GIT_TIMEOUT_MS) / 1000)} 秒）`
-            : describe(fetched.stderr, '探测失败');
+            : describe(fetched.stderr, '拉取失败');
         return { ok: false, reason, detail: firstLine(fetched.stderr) };
     }
 
     const head = await run(dir, ['rev-parse', 'HEAD']);
-    const target = await run(dir, ['rev-parse', pre.info.upstream]);
-    const count = await run(dir, ['rev-list', '--count', `HEAD..${pre.info.upstream}`]);
-    const behind = count.ok ? Number(count.stdout) || 0 : 0;
+    const count = await run(dir, ['rev-list', '--count', `HEAD..${info.upstream}`]);
+    const commits = count.ok ? Number(count.stdout) || 0 : 0;
 
     return {
         ok: true,
-        branch: pre.info.branch,
+        branch: info.branch,
         head: head.ok ? head.stdout : '',
-        target: target.ok ? target.stdout : '',
-        behind,
-        changed: behind > 0,
+        commits,
+        changed: commits > 0,
     };
 }
 
@@ -153,7 +177,8 @@ export async function check(dir, options = {}) {
  * @param {string} dir 仓库根目录
  * @param {{ timeoutMs?: number }} [options]
  * @returns {Promise<{ ok: boolean, reason?: string, detail?: string, branch?: string,
- *   commits?: number, before?: string, after?: string, changed?: boolean }>}
+ *   commits?: number, before?: string, after?: string, beforeSha?: string, afterSha?: string,
+ *   changed?: boolean }>}
  */
 export async function pull(dir, options = {}) {
     const pre = await precheck(dir);
@@ -176,8 +201,12 @@ export async function pull(dir, options = {}) {
     return {
         ok: true,
         branch: info.branch,
+        // 短 SHA 只用于日志与展示
         before: before.stdout.slice(0, 7),
         after: after.stdout.slice(0, 7),
+        // 完整 SHA 给回滚用：短 SHA 在超大仓库可能歧义
+        beforeSha: before.stdout,
+        afterSha: after.stdout,
         changed,
         commits: count?.ok ? Number(count.stdout) || 0 : 0,
     };
@@ -186,7 +215,7 @@ export async function pull(dir, options = {}) {
 /**
  * stderr → 可读原因；认不出来就用调用方给的兜底文案
  * @param {string} stderr
- * @param {string} fallback 例如「探测失败」/「拉取失败」
+ * @param {string} fallback 例如「拉取失败」
  */
 function describe(stderr, fallback) {
     const text = stderr || '';

@@ -1,5 +1,5 @@
 import os from 'node:os';
-import { isUpdating, startUpdater } from '../../core/update.js';
+import { isUpdating, notifyOf, startUpdater } from '../../core/update.js';
 import * as lifecycle from '../../shared/lifecycle.js';
 import { VERSION } from '../../shared/version.js';
 
@@ -39,7 +39,7 @@ export async function restart(session, deps = {}) {
     const updating = deps.updating ?? isUpdating;
     const start = deps.start ?? startUpdater;
 
-    // 更新进行中挂重启会拉起第二个助手，pm2 下还可能把拉取到一半的仓库打断
+    // 更新进行中挂重启会打断正在进行的拉取或回滚
     if (updating()) {
         await session.reply('框架更新进行中，无法重启');
         return;
@@ -52,9 +52,10 @@ export async function restart(session, deps = {}) {
     }
 
     await session.reply('正在重启框架…');
-    // 交给更新助手重启（它负责等待新进程就绪），本进程随即让位
-    start({ skipPull: true });
-    if (mode === 'proc') await lifecycle.exit('收到 /restart：交由更新助手重启');
+    // 交给重启助手（它负责拉起新进程并等待就绪），本进程随即让位。
+    // 不传 commits：纯重启的播报是「重启完成」而不是「更新成功」
+    start({ notify: notifyOf(session) });
+    if (mode === 'proc') await lifecycle.exit('收到 /restart：交由重启助手');
     // pm2 模式下助手会调 `pm2 restart`，主进程由守护方停掉，这里不需要额外动作
 }
 

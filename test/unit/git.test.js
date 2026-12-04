@@ -3,10 +3,9 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
-import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { makeTempDir } from '../helpers/temp-dir.js';
-import { check, isRepo, pull, status } from '../../src/shared/git.js';
+import { behind, isRepo, pull, stash, status } from '../../src/shared/git.js';
 
 /** git 调用带上固定身份与配置，避免依赖机器上的全局配置 */
 function git(dir, ...args) {
@@ -130,6 +129,11 @@ test('快进拉取成功并报告提交数', async (t) => {
     assert.match(result.before, /^[0-9a-f]{7}$/);
     assert.match(result.after, /^[0-9a-f]{7}$/);
     assert.notEqual(result.before, result.after);
+
+    // 回滚要用完整 SHA：短 SHA 在超大仓库可能歧义
+    assert.match(result.beforeSha, /^[0-9a-f]{40}$/);
+    assert.match(result.afterSha, /^[0-9a-f]{40}$/);
+    assert.ok(result.beforeSha.startsWith(result.before), '短 SHA 是完整 SHA 的前缀');
 });
 
 test('已是最新时 changed 为 false', async (t) => {
@@ -169,12 +173,37 @@ test('目录不存在时给出明确原因', async () => {
     assert.match(result.reason, /目录不存在/);
 });
 
-// ── check：只探测，不改工作区 ─────────────────────────────
+test('stash 把已跟踪与未跟踪改动都备份，工作区变干净', async (t) => {
+    const { local } = await makePair(t);
 
-test('check 报告落后提交数，但不改工作区', async (t) => {
+    await writeFile(path.join(local, 'a.txt'), 'modified');
+    await writeFile(path.join(local, 'new.txt'), 'untracked');
+
+    const result = await stash(local);
+    assert.equal(result.ok, true);
+    assert.equal(result.created, true);
+
+    // 工作区回到干净状态，拉取前置检查能通过
+    const info = await status(local);
+    assert.equal(info.clean, true, `仍有改动：${info.dirty}`);
+    assert.equal(existsSync(path.join(local, 'new.txt')), false, '未跟踪文件也应被收走');
+
+    // 改动在 stash 里找得到
+    assert.match(git(local, 'stash', 'list'), /update force 前自动备份/);
+});
+
+test('stash 在干净工作区不创建条目', async (t) => {
+    const { local } = await makePair(t);
+
+    const result = await stash(local);
+    assert.equal(result.ok, true);
+    assert.equal(result.created, false, '本来就没改动，不该凭空造一条 stash');
+    assert.equal(git(local, 'stash', 'list'), '');
+});
+
+test('behind 报告落后数量且不改工作区', async (t) => {
     const { remote, local } = await makePair(t);
 
-    // 远端前进两个提交
     await writeFile(path.join(remote, 'b.txt'), 'remote-2');
     git(remote, 'add', '.');
     git(remote, 'commit', '-q', '-m', 'remote-2');
@@ -182,32 +211,45 @@ test('check 报告落后提交数，但不改工作区', async (t) => {
     git(remote, 'add', '.');
     git(remote, 'commit', '-q', '-m', 'remote-3');
 
-    const result = await check(local);
+    const result = await behind(local);
     assert.equal(result.ok, true);
     assert.equal(result.changed, true);
-    assert.equal(result.behind, 2);
+    assert.equal(result.commits, 2);
     assert.equal(result.branch, 'main');
     assert.match(result.head, /^[0-9a-f]{40}$/);
-    assert.match(result.target, /^[0-9a-f]{40}$/);
 
-    // 工作区仍然是旧的：check 只 fetch
-    assert.equal(readFileSync(path.join(local, 'a.txt'), 'utf8'), 'v1');
+    // 只 fetch：工作区仍是旧的
+    assert.equal(git(local, 'rev-parse', 'HEAD'), result.head, 'HEAD 未前进');
     assert.equal(existsSync(path.join(local, 'b.txt')), false, '远端新增的文件不应出现在本地');
 });
 
-test('check 在已最新时 changed 为 false', async (t) => {
-    const { local } = await makePair(t);
-    const result = await check(local);
-    assert.equal(result.ok, true);
-    assert.equal(result.changed, false);
-    assert.equal(result.behind, 0);
-});
-
-test('check 对脏工作区同样拒绝（与 pull 一致）', async (t) => {
+test('behind 在工作区脏时仍能探测（与 pull 不同）', async (t) => {
     const { local } = await makePair(t);
     await writeFile(path.join(local, 'a.txt'), 'dirty');
 
-    const result = await check(local);
+    // pull 会因脏工作区拒绝，但 force 模式需要在 stash 之前先问「有没有更新」
+    const pulled = await pull(local);
+    assert.equal(pulled.ok, false);
+    assert.match(pulled.reason, /未提交改动/);
+
+    const result = await behind(local);
+    assert.equal(result.ok, true, `实际：${JSON.stringify(result)}`);
+    assert.equal(result.changed, false);
+});
+
+test('behind 已最新时 changed 为 false', async (t) => {
+    const { local } = await makePair(t);
+    const result = await behind(local);
+
+    assert.equal(result.ok, true);
+    assert.equal(result.changed, false);
+    assert.equal(result.commits, 0);
+});
+
+test('behind 在无上游分支时报告原因', async (t) => {
+    const repo = await makeRepo(t);
+    const result = await behind(repo);
+
     assert.equal(result.ok, false);
-    assert.match(result.reason, /未提交改动/);
+    assert.match(result.reason, /没有配置上游/);
 });

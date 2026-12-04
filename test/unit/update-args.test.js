@@ -5,8 +5,8 @@
  * 助手是脱离主进程的一次性脚本，直接 import 会让 main() 立刻执行、污染测试进程，
  * 所以用子进程跑一遍，再从它写出的状态文件反推参数解析结果。
  *
- * 用 `--mode pm2` 且指向一个不存在的目录：拉取必然失败，而 pm2 模式在拉取失败时
- * **不会拉起任何进程**，不会污染测试环境（proc 模式会真的 spawn 一个子进程）。
+ * 用 `--mode pm2` 且指向一个不存在的目录：重启命令必然失败，而 pm2 模式不依赖
+ * 旧进程退出，会很快走到回滚判断并结束，不会污染测试环境。
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -40,11 +40,12 @@ function runWith(extraArgs, t) {
 
 test('孤立 flag 不会吞掉后续参数', async (t) => {
     // `--verbose` 没有值，紧跟 `--prev abc`：旧实现会把 'abc' 当成 verbose 的值
-    const state = await runWith(['--verbose', '--prev', 'abc1234'], t);
+    const state = await runWith(['--verbose', '--prev', 'abc1234', '--commits', '2'], t);
 
     assert.ok(state, '状态文件应写出');
     assert.equal(state.prev, 'abc1234', '孤立 flag 之后的值仍应归属 --prev');
-    assert.equal(state.result, 'pull-failed', '目录不是仓库，必然拉取失败');
+    assert.equal(state.commits, 2, '--commits 应被解析成数字');
+    assert.equal(state.result, 'rollback-failed', '目录不存在，回滚也一定会失败');
 });
 
 test('正常成对参数逐个生效', async (t) => {

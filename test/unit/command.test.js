@@ -279,6 +279,34 @@ test('/restart 在框架更新进行中拒绝，不拉起第二个助手', async
     assert.match(session.replies[0], /更新进行中/);
 });
 
+test('/restart 把触发位置交给助手，重启后原处播报', async () => {
+    let received = null;
+    const session = {
+        replies: [],
+        reply: async (msg) => session.replies.push(msg),
+        account: { id: 'qq-10000' },
+        event: { session: { key: 'group-mock-10001' } },
+    };
+
+    // 冒充 pm2 模式：proc 模式还需 lifecycle.ready()，单测进程里没有
+    const prevPmId = process.env.pm_id;
+    process.env.pm_id = '0';
+    try {
+        await restart(session, {
+            updating: () => false,
+            start: (options) => {
+                received = options;
+                return { mode: 'pm2' };
+            },
+        });
+    } finally {
+        if (prevPmId === undefined) delete process.env.pm_id;
+        else process.env.pm_id = prevPmId;
+    }
+
+    assert.deepEqual(received, { notify: { accountId: 'qq-10000', sessionKey: 'group-mock-10001' } }, '重启只传触发位置');
+});
+
 test('owner 跟着账号走：归一化去空去重，非法写法被拒绝', () => {
     const config = normalize({
         adapters: { mock: {} },

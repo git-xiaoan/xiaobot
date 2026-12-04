@@ -43,19 +43,19 @@ function checked(overrides = {}) {
         changed: true,
         commits: 3,
         prev: 'abc1234',
-        summary: '框架有 3 个提交待更新（main）',
+        summary: '共 3 个提交待更新（main）',
         ...overrides,
     };
 }
 
-test('框架更新：检查失败时只回报原因，不拉起助手', async (t) => {
+test('框架更新：拉取失败时直接回复原因，不拉起助手', async (t) => {
     let started = 0;
     const session = fakeSession();
     t.after(() => whenIdle());
 
     await updateFrame(session, {
         ...idle(),
-        check: async () => ({ ok: false, reason: '网络不可达', summary: '框架更新失败：网络不可达' }),
+        pull: async () => ({ ok: false, reason: '网络不可达', summary: '更新失败：网络不可达' }),
         start: () => {
             started += 1;
             return { mode: 'pm2' };
@@ -64,7 +64,7 @@ test('框架更新：检查失败时只回报原因，不拉起助手', async (t
     await whenIdle();
 
     assert.equal(started, 0);
-    assert.deepEqual(session.replies, ['正在检查框架更新…', '框架更新失败：网络不可达']);
+    assert.deepEqual(session.replies, ['更新失败：网络不可达']);
 });
 
 test('框架更新：已是最新时不拉起助手', async (t) => {
@@ -74,7 +74,7 @@ test('框架更新：已是最新时不拉起助手', async (t) => {
 
     await updateFrame(session, {
         ...idle(),
-        check: async () => checked({ changed: false, commits: 0, summary: '框架已是最新（main）' }),
+        pull: async () => checked({ changed: false, commits: 0, summary: '已是最新（main）' }),
         start: () => {
             started += 1;
             return { mode: 'pm2' };
@@ -83,7 +83,7 @@ test('框架更新：已是最新时不拉起助手', async (t) => {
     await whenIdle();
 
     assert.equal(started, 0);
-    assert.deepEqual(session.replies, ['正在检查框架更新…', '框架已是最新（main）']);
+    assert.deepEqual(session.replies, ['已是最新（main）']);
 });
 
 test('框架更新：pm2 模式拉起助手后主进程保持运行', async (t) => {
@@ -94,7 +94,7 @@ test('框架更新：pm2 模式拉起助手后主进程保持运行', async (t) 
 
     await updateFrame(session, {
         ...idle(),
-        check: async () => checked({ summary: '框架有 3 个提交待更新（main）' }),
+        pull: async () => checked({ summary: '共 3 个提交待更新（main）' }),
         start: (options) => {
             received = options;
             return { mode: 'pm2', pid: 4321 };
@@ -105,9 +105,60 @@ test('框架更新：pm2 模式拉起助手后主进程保持运行', async (t) 
     });
     await whenIdle();
 
-    assert.deepEqual(received, { prev: 'abc1234', commits: 3 }, '把回滚目标交给助手');
+    assert.deepEqual(received, { prev: 'abc1234', commits: 3, notify: null }, '把回滚目标交给助手');
     assert.equal(exited, false, 'pm2 模式下由助手接管重启，主进程不退出');
-    assert.deepEqual(session.replies, ['正在检查框架更新…', '框架有 3 个提交待更新（main），即将重启']);
+    assert.deepEqual(session.replies, ['共 3 个提交待更新（main）', '已完成更新，正在重启.....']);
+});
+
+test('框架更新：把触发位置交给助手，重启后在原处告知', async (t) => {
+    let received = null;
+    // 群里触发的：位置就是会话键，重启后回群里，不是私聊
+    const session = {
+        ...fakeSession(),
+        account: { id: 'qq-10000' },
+        event: { session: { key: 'group-mock-10001' } },
+    };
+    t.after(() => whenIdle());
+
+    await updateFrame(session, {
+        ...idle(),
+        pull: async () => checked({ summary: '共 3 个提交待更新（main）' }),
+        start: (options) => {
+            received = options;
+            return { mode: 'pm2', pid: 4321 };
+        },
+    });
+    await whenIdle();
+
+    assert.deepEqual(received.notify, {
+        accountId: 'qq-10000',
+        sessionKey: 'group-mock-10001',
+    });
+});
+
+test('框架更新：私聊触发的位置也记会话键', async (t) => {
+    let received = null;
+    const session = {
+        ...fakeSession(),
+        account: { id: 'qq-10000' },
+        event: { session: { key: 'private-mock-20001' } },
+    };
+    t.after(() => whenIdle());
+
+    await updateFrame(session, {
+        ...idle(),
+        pull: async () => checked({ summary: '共 1 个提交待更新（main）' }),
+        start: (options) => {
+            received = options;
+            return { mode: 'pm2', pid: 4321 };
+        },
+    });
+    await whenIdle();
+
+    assert.deepEqual(received.notify, {
+        accountId: 'qq-10000',
+        sessionKey: 'private-mock-20001',
+    });
 });
 
 test('框架更新：proc 模式拉起助手后让出进程', async (t) => {
@@ -117,7 +168,7 @@ test('框架更新：proc 模式拉起助手后让出进程', async (t) => {
 
     await updateFrame(session, {
         ...idle(),
-        check: async () => checked({ summary: '框架有 3 个提交待更新（main）' }),
+        pull: async () => checked({ summary: '共 3 个提交待更新（main）' }),
         start: () => ({ mode: 'proc', pid: 4321 }),
         exit: async (text) => {
             reason = text;
@@ -125,8 +176,8 @@ test('框架更新：proc 模式拉起助手后让出进程', async (t) => {
     });
     await whenIdle();
 
-    assert.match(reason, /更新助手接管/, '没有守护方时必须让出进程，助手才能拉起新进程');
-    assert.deepEqual(session.replies, ['正在检查框架更新…', '框架有 3 个提交待更新（main），即将重启']);
+    assert.match(reason, /重启助手接管/, '没有守护方时必须让出进程，助手才能拉起新进程');
+    assert.deepEqual(session.replies, ['共 3 个提交待更新（main）', '已完成更新，正在重启.....']);
 });
 
 test('框架更新：proc 模式下没有退出实现时明确提示', async (t) => {
@@ -136,7 +187,7 @@ test('框架更新：proc 模式下没有退出实现时明确提示', async (t)
 
     await updateFrame(session, {
         ...idle(),
-        check: async () => checked({ summary: '框架有 1 个提交待更新（main）' }),
+        pull: async () => checked({ summary: '共 1 个提交待更新（main）' }),
         start: () => {
             started += 1;
             return { mode: 'proc' };
@@ -150,15 +201,15 @@ test('框架更新：proc 模式下没有退出实现时明确提示', async (t)
 
 test('框架更新：上一轮助手还在跑时拒绝重复触发', async (t) => {
     let started = 0;
-    let checkCalls = 0;
+    let pullCalls = 0;
     const session = fakeSession();
     t.after(() => whenIdle());
 
     await updateFrame(session, {
         // 模拟助手已写了 `result: running` 的状态文件
         updating: () => true,
-        check: async () => {
-            checkCalls += 1;
+        pull: async () => {
+            pullCalls += 1;
             return { ok: true, changed: false, summary: '不应该走到这里' };
         },
         start: () => {
@@ -167,7 +218,7 @@ test('框架更新：上一轮助手还在跑时拒绝重复触发', async (t) =
         },
     });
 
-    assert.equal(checkCalls, 0, '已知有更新在跑时不应再探测（会白跑一趟 git fetch）');
+    assert.equal(pullCalls, 0, '已知有更新在跑时不应再拉取');
     assert.equal(started, 0, '不能拉起第二个助手');
     assert.equal(session.replies.length, 1);
     assert.match(session.replies[0], /更新进行中/);
@@ -183,15 +234,15 @@ test('框架更新：并发时第二次被拒', async (t) => {
         return whenIdle();
     });
 
-    // 第一个任务卡在检查上，此时第二个应当被 busy 拦下
+    // 第一个任务卡在拉取上，此时第二个应当被 busy 拦下
     void updateFrame(session, {
         ...idle(),
-        check: async () => {
+        pull: async () => {
             await gate;
             return { ok: true, changed: false, summary: 'done' };
         },
     });
-    await updateFrame(session, { ...idle(), check: async () => ({ ok: true, changed: false, summary: 'second' }) });
+    await updateFrame(session, { ...idle(), pull: async () => ({ ok: true, changed: false, summary: 'second' }) });
 
     // 回执现在在 background 里异步写，不能再断言「最后一条」
     assert.ok(
@@ -207,26 +258,98 @@ test('框架更新：被磁盘状态拒绝后不把进程内锁泄漏下去', as
     const blocked = fakeSession();
     await updateFrame(blocked, {
         updating: () => true,
-        check: async () => {
-            throw new Error('不应探测');
+        pull: async () => {
+            throw new Error('不应拉取');
         },
     });
     assert.match(blocked.replies[0], /更新进行中/);
 
-    // 第二次：状态文件已清空，应当能正常探测
+    // 第二次：状态文件已清空，应当能正常拉取
     const session = fakeSession();
-    let checkCalls = 0;
+    let pullCalls = 0;
     await updateFrame(session, {
         ...idle(),
-        check: async () => {
-            checkCalls += 1;
+        pull: async () => {
+            pullCalls += 1;
             return { ok: true, changed: false, summary: '已是最新' };
         },
     });
     await whenIdle();
 
-    assert.equal(checkCalls, 1, '锁被上次拒绝泄漏的话这里会再次被拒');
+    assert.equal(pullCalls, 1, '锁被上次拒绝泄漏的话这里会再次被拒');
     assert.match(session.replies.at(-1), /已是最新/);
+});
+
+test('框架更新：拉取成功但重启没触发时明确告知，不让代码与进程状态悄悄不一致', async (t) => {
+    const session = fakeSession();
+    t.after(() => whenIdle());
+
+    await updateFrame(session, {
+        ...idle(),
+        pull: async () => checked({ summary: '共 8 个提交待更新（main）' }),
+        start: () => {
+            throw new Error('spawn 失败');
+        },
+    });
+    await whenIdle();
+
+    assert.deepEqual(session.replies, ['共 8 个提交待更新（main）', '已完成更新，正在重启.....', '代码已更新，但重启未能触发，请手动重启']);
+});
+
+test('框架更新：/update force 把 force 交给拉取，并告知备份位置', async (t) => {
+    let received = null;
+    const session = fakeSession();
+    t.after(() => whenIdle());
+
+    await updateFrame(session, {
+        ...idle(),
+        force: true,
+        pull: async (options) => {
+            received = options;
+            return checked({ stashed: true, summary: '共 2 个提交待更新（main）' });
+        },
+        start: () => ({ mode: 'pm2' }),
+    });
+    await whenIdle();
+
+    assert.equal(received.force, true, 'force 必须传给拉取');
+    assert.deepEqual(session.replies, [
+        '共 2 个提交待更新（main）',
+        '本地改动已备份到 git stash（git stash list 可查看）',
+        '已完成更新，正在重启.....',
+    ]);
+});
+
+test('框架更新：强制更新没产生备份时不提 stash', async (t) => {
+    const session = fakeSession();
+    t.after(() => whenIdle());
+
+    await updateFrame(session, {
+        ...idle(),
+        force: true,
+        pull: async () => checked({ stashed: false, summary: '共 1 个提交待更新（main）' }),
+        start: () => ({ mode: 'pm2' }),
+    });
+    await whenIdle();
+
+    assert.deepEqual(session.replies, ['共 1 个提交待更新（main）', '已完成更新，正在重启.....']);
+});
+
+test('框架更新：强制更新后拉取失败，仍告知改动在 stash 里', async (t) => {
+    const session = fakeSession();
+    t.after(() => whenIdle());
+
+    await updateFrame(session, {
+        ...idle(),
+        force: true,
+        pull: async () => ({ ok: false, reason: '本地与远端已分叉', stashed: true, summary: '更新失败：本地与远端已分叉' }),
+        start: () => {
+            throw new Error('不该拉起助手');
+        },
+    });
+    await whenIdle();
+
+    assert.deepEqual(session.replies, ['更新失败：本地与远端已分叉', '本地改动已备份到 git stash（git stash list 可查看）']);
 });
 
 test('插件更新：单个插件拉取成功后重载', async (t) => {

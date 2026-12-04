@@ -43,24 +43,43 @@ node .
 
 ### 常用命令
 
-```bash
-pnpm run start      # 使用 PM2 后台启动
-pnpm run stop       # 停止 PM2 进程
-pnpm run restart    # 重启 PM2 进程
-pnpm run status     # 查看 PM2 状态
-pnpm run log        # 查看 PM2 日志
-
-pnpm run test           # 单元测试
-pnpm run test:contract  # 适配器契约测试
-pnpm run test:e2e       # 端到端测试
-pnpm run test:all       # 全部测试
-pnpm run lint           # 代码检查
-pnpm run format         # 格式化代码
-```
+| 命令 | 说明 |
+| --- | --- |
+| `pnpm run app` | 前台启动（等同于 `node .`） |
+| `pnpm run start` | 使用 PM2 后台启动 |
+| `pnpm run stop` | 停止 PM2 进程 |
+| `pnpm run restart` | 重启 PM2 进程 |
+| `pnpm run status` | 查看 PM2 状态 |
+| `pnpm run log` | 查看 PM2 日志 |
 
 > 全部脚本都要带 `run`。`pnpm restart` / `pnpm stop` / `pnpm start` 这类写法会命中 pnpm 的内置命令：`restart` 在无同名脚本时会依次执行 `stop`、`restart`、`start` 三件事，`start` / `stop` 的语义也不由本仓库决定。
 
-## 3. 插件开发
+## 3. 内置指令
+
+全部指令以 `/` 开头，仅限收到该消息的账号的主人使用。`/help` 的输出直接取自各指令模块，新增指令不会漏。
+
+> Mock 控制台的 `/help` 显示的是**控制台指令**，控制台指令优先于同名插件命令。要测内核指令，得把它当消息发出去：`/say /help`、`/say /status`。
+
+| 指令 | 说明 |
+| --- | --- |
+| `/help` | 显示全部可用指令 |
+| `/status` | 查看系统与框架运行状态 |
+| `/restart` | 重启框架 |
+| `/log` | 查看最新日志 |
+| `/log <关键字>` | 在历史日志中检索包含该关键字的行 |
+| `/update` | 拉取框架更新，有变化则重启 |
+| `/update force` | 本地改动先备份到 stash，再强制拉取并重启 |
+| `/plugin` | 列出全部插件（等同 `/plugin list`） |
+| `/plugin list` | 列出全部插件 |
+| `/plugin info <id>` | 单个插件详情 |
+| `/plugin enable <id>` | 启用 |
+| `/plugin disable <id>` | 禁用（释放线程） |
+| `/plugin pause <id>` | 暂停（保留内存状态） |
+| `/plugin resume <id>` | 恢复 |
+| `/plugin restart <id>` | 重载（蓝绿切换，代次 +1） |
+| `/plugin update <id\|all>` | 拉取插件更新，有变化则重载 |
+
+## 4. 插件开发
 
 ### Mock 模拟适配器
 

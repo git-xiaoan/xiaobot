@@ -124,64 +124,42 @@ async function cleanupDir(dir, t) {
 
 const delayQuiet = () => new Promise((resolve) => setTimeout(resolve, 300));
 
-test('有更新时快进拉取、拉起新进程并确认就绪', async (t) => {
-    const { local, prev } = await sandbox(t);
+test('拉起新进程并确认就绪，把提交数写进播报记录', async (t) => {
+    const { local, prev } = await sandbox(t, { remoteAhead: false });
     t.after(() => killReadyPid(local));
 
-    const result = await runHelper(['--root', local, '--prev', prev, '--mode', 'proc', '--target', '0']);
+    const result = await runHelper([
+        '--root',
+        local,
+        '--prev',
+        prev,
+        '--mode',
+        'proc',
+        '--target',
+        '0',
+        '--commits',
+        '3',
+    ]);
     assert.equal(result.code, 0, '助手应正常退出');
 
     const state = readState(local);
     assert.equal(state.result, 'ok');
     assert.equal(state.prev, prev);
-    assert.match(state.after, /^[0-9a-f]{7}$/);
+    assert.equal(state.commits, 3);
 
     const log = readLog(local);
-    assert.match(log, /更新助手启动/);
-    assert.match(log, /已拉取/);
+    assert.match(log, /重启助手启动/);
     assert.match(log, /新版本已就绪/);
 
-    // 真的拉到了 v2
-    assert.match(readFileSync(path.join(local, 'index.js'), 'utf8'), /label: 'v2'/);
-});
-
-test('已是最新时不重启进程，但保证服务在跑', async (t) => {
-    const { local, prev } = await sandbox(t, { remoteAhead: false });
-    t.after(() => killReadyPid(local));
-
-    const result = await runHelper(['--root', local, '--prev', prev, '--mode', 'proc', '--target', '0']);
-    assert.equal(result.code, 0);
-
-    const state = readState(local);
-    assert.equal(state.result, 'up-to-date');
-    assert.match(readLog(local), /已是最新，无需重启/);
-
-    // proc 模式原本就没有进程，助手仍要把它拉起来
     assert.equal(await waitFile(path.join(local, 'temp', 'ready')), true, '服务应被拉起');
-});
 
-test('拉取失败时 proc 模式用旧代码把服务拉起来', async (t) => {
-    const { local, prev } = await sandbox(t);
-    t.after(() => killReadyPid(local));
-
-    // 制造冲突：本地也提交，导致无法快进
-    writeFileSync(path.join(local, 'c.txt'), 'local');
-    git(local, 'add', '.');
-    git(local, 'commit', '-q', '-m', 'local-only');
-
-    const result = await runHelper(['--root', local, '--prev', prev, '--mode', 'proc', '--target', '0']);
-    assert.equal(result.code, 0);
-
-    const state = readState(local);
-    assert.equal(state.result, 'pull-failed-restarted-old');
-    assert.match(readLog(local), /拉取失败/);
-
-    assert.equal(await waitFile(path.join(local, 'temp', 'ready')), true, '服务不能因为拉取失败而停摆');
-    assert.match(readFileSync(path.join(local, 'index.js'), 'utf8'), /label: 'v1'/, '仍是旧代码');
+    // 播报靠这个数区分「更新成功」与「重启完成」
+    const boot = JSON.parse(readFileSync(path.join(local, 'temp', 'update-boot.json'), 'utf8'));
+    assert.equal(boot.commits, 3);
 });
 
 test('旧进程自己写的就绪标记不算数（否则坏版本会误判成功）', async (t) => {
-    const { local, prev } = await sandbox(t);
+    const { local, prev } = await sandbox(t, { remoteAhead: false });
     t.after(() => killReadyPid(local));
 
     // 模拟「旧进程在重启窗口里又写了一份较晚的 ready」：PID 就是 --target 传进去的那个。
@@ -211,7 +189,7 @@ test('旧进程自己写的就绪标记不算数（否则坏版本会误判成�
     assert.notEqual(state.pid, 424242, '就绪的 PID 必须是新拉起的进程，不能是旧进程');
 
     const ready = JSON.parse(readFileSync(path.join(local, 'temp', 'ready'), 'utf8'));
-    assert.match(ready.label ?? '', /v2/, '就绪标记应由新版本写出');
+    assert.match(ready.label ?? '', /v1/, '就绪标记应由新拉起的进程写出');
 });
 
 test(
@@ -233,9 +211,10 @@ test(
         git(local, 'reset', '-q', '--hard', 'HEAD');
 
         const prev = git(local, 'rev-parse', 'HEAD');
-        writeFileSync(path.join(remote, 'index.js'), 'process.exit(1);');
-        git(remote, 'add', '.');
-        git(remote, 'commit', '-q', '-m', 'broken');
+        // 主进程已把坏版本拉到工作区，助手只剩重启与回滚
+        writeFileSync(path.join(local, 'index.js'), 'process.exit(1);');
+        git(local, 'add', '.');
+        git(local, 'commit', '-q', '-m', 'broken');
 
         const result = await runHelper([
             '--root',
@@ -261,6 +240,34 @@ test(
 
         assert.match(readFileSync(path.join(local, 'index.js'), 'utf8'), /label: 'v1'/, '文件应回到旧版本');
         assert.equal(existsSync(path.join(local, 'temp', 'ready')), true, '回滚后应启动成功');
+
+        // 播报要说「已回滚」而不是「更新成功」
+        const boot = JSON.parse(readFileSync(path.join(local, 'temp', 'update-boot.json'), 'utf8'));
+        assert.equal(boot.rolledBack, true);
+        assert.equal(boot.commits, 0);
     },
     { timeout: 90_000 }
+);
+
+test(
+    '没有回退目标时放弃回滚，并清掉播报记录',
+    async (t) => {
+        const base = await makeTempDir('upd-noprev-');
+        await cleanupDir(base, t);
+        await mkdir(base, { recursive: true });
+        git(base, 'init', '-q', '-b', 'main');
+        writeFileSync(path.join(base, 'package.json'), JSON.stringify({ type: 'module' }));
+        writeFileSync(path.join(base, 'index.js'), 'process.exit(1);');
+        git(base, 'add', '.');
+        git(base, 'commit', '-q', '-m', 'v1');
+
+        // 不传 --prev：模拟 /restart（没有回滚目标）
+        const result = await runHelper(['--root', base, '--mode', 'proc', '--target', '0', '--health-timeout', '2000']);
+        assert.equal(result.code, 0);
+
+        assert.equal(readState(base).result, 'failed-no-prev');
+        // 新进程不会来了，记录必须自己删：否则下次手动启动会误播「重启完成」
+        assert.equal(existsSync(path.join(base, 'temp', 'update-boot.json')), false, '纸条不能被留下');
+    },
+    { timeout: 60_000 }
 );

@@ -1,30 +1,31 @@
 #!/usr/bin/env node
 /**
- * 一次性更新助手（脱离主进程运行）
+ * 一次性重启助手（脱离主进程运行）
  *
- * 由 `/update` 拉起，主进程随即退出，本助手完成：
- * 等旧进程退出 → `git pull --ff-only` → 重启 → 等就绪标记；超时则 `git reset --hard` 再重启。
+ * 由 `/update` 与 `/restart` 拉起，本助手完成：
+ * 等旧进程退出 → 重启 → 等就绪标记；超时则 `git reset --hard` 再重启。
+ * proc 模式下主进程随即退出；pm2 模式由守护方停掉旧进程。
  *
- * 必须在主进程之外：拉取期间主进程还在懒加载，模块图会「一半旧一半新」；
- * 且主进程退出后就没代码能执行回滚。
+ * 拉取不在这里：`/update` 已在主进程内拉完（失败可直接回复用户）。
+ * 必须在主进程之外只是因为主进程退出后就没代码能执行回滚，
+ * 且拉起新进程的人不能是即将被杀掉的那个进程。
  *
  * 健康判定看 `temp/ready` 标记而非进程存活（配置读失败时进程活着但 ready 不写）。
  * 只用 node 基础模块，日志追加到 `data/logs/update.log`。
  *
  * 参数：`--prev` 回滚目标、`--mode pm2|proc`、`--target` pm_id 或旧 PID、
- * `--skip-pull true` 只重启、`--health-timeout` 就绪超时、`--root` 项目根。
+ * `--commits` 本次更新了多少提交（只用于播报文案）、`--health-timeout` 就绪超时、`--root` 项目根。
  */
 
 import { execFile, spawn } from 'node:child_process';
-import { appendFileSync, closeSync, mkdirSync, openSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, closeSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { pull } from '../src/shared/git.js';
 
 /** 默认项目根：本脚本位于 `<root>/scripts/` */
 const DEFAULT_ROOT = path.resolve(fileURLToPath(new URL('../', import.meta.url)));
 
-/** 等旧进程退出的上限：需大于 pm2 的 kill_timeout */
+/** 等旧进程退出的上限（proc 模式）：留足够余量给优雅退出 */
 const EXIT_TIMEOUT_MS = 30_000;
 /** 判断新版本是否起来的上限 */
 let HEALTH_TIMEOUT_MS = 90_000;
@@ -35,6 +36,9 @@ const POLL_MS = 500;
 let ROOT = DEFAULT_ROOT;
 let LOG_FILE = '';
 let STATE_FILE = '';
+let BOOT_FILE = '';
+/** 重启后在何处播报（`{ accountId, sessionKey }`）；缺省只写日志 */
+let NOTIFY = null;
 
 /** 写一行日志（失败不影响流程） */
 function log(line) {
@@ -43,6 +47,32 @@ function log(line) {
         appendFileSync(LOG_FILE, `[${new Date().toISOString()}] ${line}\n`);
     } catch {
         // 日志只是留痕，写不进去也不能中断更新
+    }
+}
+
+/**
+ * 写重启记录，供新进程启动后播报「更新成功，本次重启耗时 N 秒」
+ *
+ * 格式与读取端在 `src/shared/updateboot.js`（本助手不 import 框架模块，字段手写同步）。
+ * 新进程启动后读完即删，一次重启只播报一次。
+ */
+function writeBoot(payload) {
+    try {
+        mkdirSync(path.dirname(BOOT_FILE), { recursive: true });
+        const data = { restartAt: Date.now(), ...payload };
+        if (NOTIFY) data.notify = NOTIFY;
+        writeFileSync(BOOT_FILE, JSON.stringify(data, null, 2));
+    } catch {
+        // 同上：只是播报用，写不进去不影响更新本身
+    }
+}
+
+/** 删掉重启记录：本次没拉起新进程，纸条不该留给下一次启动 */
+function clearBoot() {
+    try {
+        rmSync(BOOT_FILE, { force: true });
+    } catch {
+        // 删不掉不影响更新流程
     }
 }
 
@@ -200,16 +230,22 @@ async function main() {
     const prev = args.prev && args.prev !== 'unknown' ? args.prev : '';
     const mode = args.mode === 'pm2' ? 'pm2' : 'proc';
     const target = args.target ?? '';
-    const skipPull = args['skip-pull'] === true || args['skip-pull'] === 'true';
+    // 本次更新了多少提交：只决定播报文案，拉取已在主进程内做完
+    const commits = Number(args.commits) || 0;
 
     if (args.root) ROOT = path.resolve(args.root);
     LOG_FILE = path.join(ROOT, 'data', 'logs', 'update.log');
     STATE_FILE = path.join(ROOT, 'temp', 'update-state.json');
+    BOOT_FILE = path.join(ROOT, 'temp', 'update-boot.json');
+    // 重启后在何处播报：账号 + 会话键（`group-mock-10001`），两段都到齐才生效
+    const notifyAccount = typeof args['notify-account'] === 'string' ? args['notify-account'] : '';
+    const notifySession = typeof args['notify-session'] === 'string' ? args['notify-session'] : '';
+    if (notifyAccount && notifySession) NOTIFY = { accountId: notifyAccount, sessionKey: notifySession };
     const healthTimeout = Number(args['health-timeout']);
     if (Number.isFinite(healthTimeout) && healthTimeout > 0) HEALTH_TIMEOUT_MS = healthTimeout;
 
-    log(`更新助手启动：mode=${mode} prev=${prev ? prev.slice(0, 7) : '(未知)'}`);
-    const state = { at: new Date().toISOString(), mode, prev, result: 'running' };
+    log(`重启助手启动：mode=${mode} prev=${prev ? prev.slice(0, 7) : '(未知)'} commits=${commits}`);
+    const state = { at: new Date().toISOString(), mode, prev, commits, result: 'running' };
     saveState(state);
 
     // proc 模式：主进程已自行退出，这里等它真的消失，避免两个实例争抢单实例锁
@@ -218,48 +254,12 @@ async function main() {
         if (!gone) log(`旧进程 ${target} 在 ${EXIT_TIMEOUT_MS}ms 内未退出，继续执行（单实例锁会兜底）`);
     }
 
-    const pulled = skipPull ? { ok: true, changed: true, before: '', after: '', commits: 0 } : await pull(ROOT);
-    if (!pulled.ok) {
-        log(`拉取失败：${pulled.reason}${pulled.detail ? `（${pulled.detail}）` : ''}`);
-        state.result = 'pull-failed';
-        state.reason = pulled.reason;
-        saveState(state);
-        // 拉取失败不能把服务晾着：proc 模式下本来就没进程了，必须拉起来；
-        // pm2 模式下主进程仍在运行旧代码，什么都不做反而是对的
-        if (mode === 'proc') {
-            const restarted = await restart(mode, target);
-            state.result = restarted ? 'pull-failed-restarted-old' : 'pull-failed-service-down';
-            saveState(state);
-        }
-        return;
-    }
-
-    if (!pulled.changed) {
-        log('已是最新，无需重启');
-        state.result = 'up-to-date';
-        saveState(state);
-        if (mode === 'proc') {
-            const restarted = await restart(mode, target);
-            // 已是最新但进程没被拉起来：服务实际是停的，不能让状态文件谎报
-            if (!restarted) {
-                state.result = 'up-to-date-service-down';
-                saveState(state);
-            }
-        }
-        return;
-    }
-
-    log(skipPull ? '重启模式：跳过拉取' : `已拉取 ${pulled.before} → ${pulled.after}（${pulled.commits} 个提交）`);
-    state.before = pulled.before;
-    state.after = pulled.after;
-    state.commits = pulled.commits;
-    state.skipPull = skipPull;
-
     // 重启前记下旧进程的身份：
     // proc 模式下就是传进来的旧 PID；pm2 模式拿不到 PID，改用旧就绪标记里的那个。
     // 少了这一步，旧进程在重启窗口里自己起来写的 ready 会被误判成「新版本已就绪」。
     const stalePid = mode === 'proc' && Number(target) ? Number(target) : currentReadyPid();
     const since = Date.now();
+    writeBoot({ commits });
     const started = await restart(mode, target);
 
     // 起都起不来就别白等健康超时：直接按失败处理（后面会走回滚）
@@ -275,6 +275,7 @@ async function main() {
     log(started ? `新版本在 ${HEALTH_TIMEOUT_MS}ms 内未就绪，开始回滚` : '重启失败，开始回滚');
     if (!prev) {
         log('缺少回滚目标（更新前提交未知），需人工介入');
+        clearBoot();
         state.result = 'failed-no-prev';
         saveState(state);
         return;
@@ -282,6 +283,7 @@ async function main() {
 
     const reset = await resetTo(prev);
     if (!reset) {
+        clearBoot();
         state.result = 'rollback-failed';
         saveState(state);
         return;
@@ -289,6 +291,8 @@ async function main() {
 
     // 回滚后的等待同样要排除坏版本进程：它可能刚好在被杀之前写出一个较晚的标记
     const sinceRollback = Date.now();
+    // 回滚后新进程会起在旧版本上，播报要为「已回滚」而非「更新成功」
+    writeBoot({ commits: 0, rolledBack: true });
     const restartedRollback = await restart(mode, target);
     const rolled = restartedRollback ? await waitReady(sinceRollback, HEALTH_TIMEOUT_MS, currentReadyPid()) : null;
     if (rolled) {
@@ -297,6 +301,7 @@ async function main() {
         state.pid = rolled.pid;
     } else {
         log('回滚后仍未就绪，需人工介入');
+        clearBoot();
         state.result = 'failed';
     }
     saveState(state);
@@ -309,7 +314,7 @@ async function main() {
  */
 function markCrash(error) {
     const reason = error instanceof Error ? error.message : String(error);
-    log(`更新助手异常：${error instanceof Error ? (error.stack ?? reason) : reason}`);
+    log(`重启助手异常：${error instanceof Error ? (error.stack ?? reason) : reason}`);
     try {
         const file = STATE_FILE || path.join(ROOT, 'temp', 'update-state.json');
         const previous = JSON.parse(readFileSync(file, 'utf8'));

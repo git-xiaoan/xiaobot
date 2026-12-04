@@ -48,7 +48,7 @@ export function isExiting() {
  * 测试可注入替身，因此调用方一律 `await`。
  *
  * 清理带超时：某个适配器 `stop()` 卡在网络上时，不能让进程永不退出 ——
- * proc 模式下更新助手会一直等它消失，最终可能变成两个进程抢单实例锁。
+ * proc 模式下重启助手会一直等它消失，最终可能变成两个进程抢单实例锁。
  *
  * @param {string} reason 写进日志的原因
  * @param {number} [code] 退出码

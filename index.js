@@ -7,6 +7,8 @@ import { registerBuiltinAdapters } from './src/adapters/index.js';
 import { App } from './src/app.js';
 import { Instance } from './src/shared/instance.js';
 import { clearReady, markReady } from './src/shared/ready.js';
+import { announceBootResult } from './src/shared/updateboot.js';
+import { Bot } from './src/core/account/bot.js';
 import { exit, install } from './src/shared/lifecycle.js';
 
 // 读配置：默认层 + 用户层合并、校验，失败时回退默认值
@@ -43,8 +45,16 @@ for (const signal of ['SIGINT', 'SIGTERM']) {
 // 启动：先装框架与适配器，最后加载插件；失败即非 0 退出
 try {
     await app.start();
-    // 就绪标记：更新助手据此判断新进程「真的起来了」，而不是只看进程还活着
+    // 就绪标记：重启助手据此判断新进程「真的起来了」，而不是只看进程还活着
     markReady({ version: app.version });
+    // 若本次是 /update 或 /restart 拉起的，回到触发位置播报（记录读完即删，只播一次）
+    await announceBootResult({
+        logger,
+        botOf: (accountId) =>
+            app.accounts.get(accountId)
+                ? new Bot({ accountId, dispatcher: app.dispatcher, accounts: app.accounts, origin: 'Command' })
+                : null,
+    });
 } catch (error) {
     logger.error(`启动失败: ${error instanceof Error ? error.message : error}`);
     clearReady();

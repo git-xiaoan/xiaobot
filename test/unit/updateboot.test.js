@@ -267,5 +267,8 @@ test('bootMessageOf 三条分支的耗时换算', () => {
     const now = 1_000_000;
     assert.equal(bootMessageOf({ restartAt: now - 12_000, commits: 1 }, now), '✅ 更新成功，本次重启耗时 12 秒');
     assert.equal(bootMessageOf({ restartAt: now - 3_000, commits: 0 }, now), '✅ 重启完成，本次重启耗时 3 秒');
-    assert.match(bootMessageOf({ restartAt: now - 1_000, rolledBack: true }, now), /已回滚到上一版本，本次重启耗时 1 秒/);
+    assert.match(
+        bootMessageOf({ restartAt: now - 1_000, rolledBack: true }, now),
+        /已回滚到上一版本，本次重启耗时 1 秒/
+    );
 });

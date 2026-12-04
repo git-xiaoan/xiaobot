@@ -306,7 +306,7 @@ export interface RenderOptions {
     quality?: number;
     /** 页面加载超时（毫秒），默认 20000 */
     timeout?: number;
-    /** 相对资源根目录 */
+    /** 相对资源根目录；`file` 忽略此项（按文件所在目录解析） */
     baseUrl?: string | null;
 }
 
@@ -315,6 +315,9 @@ export interface RenderOptions {
  *
  * 内置精简版 Chromium 内核（Blink + Skia，无 V8），随 `@shotkit/shotium` 分发，
  * 不需要系统安装浏览器；模板里的 `<script>` 不会执行。
+ *
+ * 引擎由框架主进程唯一持有（每进程只能有一个 Blink），插件这一侧只负责
+ * 把 HTML 落到临时文件、编译模板，再请求截图。
  */
 export interface Renderer {
     /** HTML 字符串 → 图片 Buffer */
@@ -426,8 +429,8 @@ export interface Timers {
 /**
  * 插件上下文 `this.ctx`
  *
- * 由宿主在 `setup` 阶段注入。规则、定时器、出图、事件分发都在 worker 线程本地执行，
- * 只有需要内核能力的部分（动作调用、存储落库）才走 RPC。
+ * 由宿主在 `setup` 阶段注入。规则、定时器、事件分发都在 worker 线程本地执行，
+ * 只有需要内核能力的部分（动作调用、出图、存储落库）才走 RPC。
  */
 export interface PluginContext {
     readonly pluginId: string;
@@ -672,3 +675,24 @@ export function loadModules<T = PluginApp>(
         filter?: (file: string) => boolean;
     }
 ): Promise<T[]>;
+
+// ── 错误 ─────────────────────────────────────────────────────
+
+/** 框架错误基类：携带机器可读的 `code` 与 OneBot v12 的 `retcode` */
+export class XiaobotError extends Error {
+    readonly code: string;
+    readonly retcode: number | null;
+}
+
+/** 动作调用失败 */
+export class ActionError extends XiaobotError {
+    constructor(message: string, retcode?: number, options?: { code?: string; cause?: unknown });
+}
+
+/** 插件加载、生命周期或运行时错误 */
+export class PluginError extends XiaobotError {
+    constructor(message: string, options?: { code?: string; cause?: unknown });
+}
+
+/** 图片渲染失败（不涉及协议返回码，因此不继承 `XiaobotError`） */
+export class ShotiumError extends Error {}

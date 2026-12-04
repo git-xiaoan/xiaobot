@@ -102,6 +102,6 @@ export async function loadModules(dir, { base = null, recursive = true, filter =
                 throw new Error(`loadModules: ${path.relative(root, file)} 没有 export default`);
             }
             return mod.default;
-        }),
+        })
     );
 }

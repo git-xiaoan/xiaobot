@@ -1,7 +1,7 @@
 /**
  * 插件运行时（SDK 侧）
  *
- * 插件能用的一切都在这里拼：规则表、存储、调度、配置、出图、跨插件服务、触发派发。
+ * 插件能用的一切都在这里拼：规则表、存储、调度、配置、出图（RPC）、跨插件服务、触发派发。
  * 框架侧只提供 `rpc()`（请求能力）与 `post()`（单向下发），日志走模块级单例。
  * 这样「插件怎么写」与「内核怎么跑」彻底解耦。
  *
@@ -14,10 +14,11 @@ import { Event } from '../../src/event/event.js';
 import { Session } from '../../src/event/session.js';
 import { Bot } from '../../src/core/account/bot.js';
 import { seg } from '../../src/shared/message/segment.js';
-import { shotium } from './shotium/index.js';
+import { createRenderer } from './shotium/index.js';
 import { renderFile as renderTemplateSource } from './shotium/template.js';
 import { PATHS } from '../../src/shared/paths.js';
 import { logger } from '../../src/shared/logger/logger.js';
+import { ShotiumError } from '../../src/shared/errors.js';
 import { RuleTable } from './rules.js';
 import { deployDefaults, PluginConfig, validateConfigDeclarations } from './configs.js';
 import { applyPlugin, declarationsOf } from './declarations.js';
@@ -229,13 +230,37 @@ export function createRuntime(io) {
         });
     }
 
+    /**
+     * 渲染 RPC 超时
+     *
+     * 引擎只有一个，多插件同时出图会排队；超时必须比页面加载宽松，
+     * 否则排队与慢页面会被误判成失败。上限防止异常参数长期占用 pending。
+     */
+    function renderTimeoutOf(settings) {
+        const page = Number(settings?.timeout) > 0 ? Number(settings.timeout) : 20_000;
+        return Math.min(120_000, page * 2 + 15_000);
+    }
+
+    /** 宿主转移过来的是 Uint8Array，包成 Buffer 不拷贝 */
+    function toBuffer(value) {
+        // 回执缺 value 不是「空图片」，是协议出错，早报早查
+        if (value instanceof Uint8Array) return Buffer.from(value.buffer, value.byteOffset, value.byteLength);
+        if (Buffer.isBuffer(value)) return value;
+        throw new ShotiumError(`渲染回执不是图片数据: ${typeof value}`);
+    }
+
+    // 引擎在主进程，这里只有通道：交出 file:// 地址换回图片
+    const renderer = createRenderer((url, settings) =>
+        rpc('render', { url, settings }, renderTimeoutOf(settings)).then(toBuffer)
+    );
+
     const render = {
-        html: (source, options) => shotium.renderHtml(source, options),
-        file: (file, options) => shotium.renderFile(file, options),
+        html: (source, options) => renderer.renderHtml(source, options),
+        file: (file, options) => renderer.renderFile(file, options),
         template(name, data, options) {
             const roots = pluginDir ? [join(pluginDir, 'resources')] : [];
             if (!roots.length) throw new Error('插件目录未知，无法定位模板（如需自定义路径请用 render.file）');
-            return shotium.renderTemplate(roots, name, data, options);
+            return renderer.renderTemplate(roots, name, data, options);
         },
         async markup(name, data) {
             if (!pluginDir) throw new Error('插件目录未知，无法定位模板');
@@ -508,8 +533,6 @@ export function createRuntime(io) {
             }
         }
         plugins = [];
-        // 出图用的浏览器进程：不关会拖住线程退出
-        await shotium.close();
     }
 
     /** 串行化生命周期钩子，避免快速开关时 onPause / onResume 乱序 */

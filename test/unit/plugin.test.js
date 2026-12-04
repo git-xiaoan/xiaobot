@@ -8,28 +8,14 @@ import { PluginManager } from '../../src/core/plugin/manager.js';
 import { EventBus } from '../../src/event/bus.js';
 import { AccountManager } from '../../src/core/account/manager.js';
 import { CONFIG_DIR, DATA_DIR } from '../../src/shared/paths.js';
-import {
-    removePluginData,
-    removeTimerData,
-    removePluginStorage,
-    readPluginStorage,
-} from '../helpers/plugin-data.js';
+import { removePluginData, removeTimerData, removePluginStorage, readPluginStorage } from '../helpers/plugin-data.js';
 import { waitFor } from '../helpers/adapter-harness.js';
 
 /** 本轮创建的临时目录，文件结束时统一清理 */
 const tempDirs = [];
 
 /** 本文件用到的插件 ID：数据会在磁盘留存，跑前跑后都要清 */
-const IDS = [
-    't-fixture',
-    't-multi',
-    't-provider',
-    't-consumer',
-    't-pausable',
-    't-pausehook',
-    't-gate',
-    't-timerfile',
-];
+const IDS = ['t-fixture', 't-multi', 't-provider', 't-consumer', 't-pausable', 't-pausehook', 't-gate', 't-timerfile'];
 
 test.before(async () => {
     await removePluginStorage(...IDS);

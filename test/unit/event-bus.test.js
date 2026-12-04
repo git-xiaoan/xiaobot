@@ -358,7 +358,10 @@ test('分发者抛错时记日志且 passed 为 false', async (t) => {
 
     const result = await bus.publish({ ...base, id: 'err' });
     assert.equal(result.passed, false);
-    assert.ok(lines.some((line) => line.includes('boom')), '应记录错误');
+    assert.ok(
+        lines.some((line) => line.includes('boom')),
+        '应记录错误'
+    );
 });
 
 test('事件校验拒绝非数组 message 与非法 platform', () => {
@@ -386,7 +389,10 @@ test('事件里的消息段与动作参数走同一套校验', () => {
     assert.equal(validateEvent({ ...base, message: [{ type: 'custom.seg', data: {} }] }).ok, true);
 
     const messages = validateEvent({ ...base, message: [{ type: 'image', data: {} }] }).errors;
-    assert.ok(messages.some((error) => error.includes('message[0]')), '错误信息应指出具体段序号');
+    assert.ok(
+        messages.some((error) => error.includes('message[0]')),
+        '错误信息应指出具体段序号'
+    );
 });
 
 test('事件处理超时归为处理器错误而非网络错误', async (t) => {

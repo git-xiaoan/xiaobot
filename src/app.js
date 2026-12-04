@@ -10,6 +10,7 @@ import { registerKernelCommands } from './command/kernel.js';
 import { EventBus } from './event/bus.js';
 import { createStorage } from './shared/storage/index.js';
 import { PluginManager } from './core/plugin/manager.js';
+import { RenderService } from './core/render/index.js';
 import { createAdapterContext } from './core/adapter/context.js';
 import { VERSION } from './shared/version.js';
 import { logger } from './shared/logger/logger.js';
@@ -46,6 +47,8 @@ export class App {
         this.storage = storageFactory({ namespace: 'kernel' }); // 键值存储根
 
         this.accounts = new AccountManager(); // 账号表
+        // 渲染引擎：每进程只能有一个 Blink，必须由主进程唯一持有
+        this.render = new RenderService();
         this.eventBus = new EventBus({
             dedupe: config.kernel?.dedupe, // 事件去重窗口
             concurrency: config.kernel?.concurrency?.event, // 同时处理的消息数上限
@@ -85,6 +88,7 @@ export class App {
             eventBus: this.eventBus,
             dispatcher: this.dispatcher,
             accounts: this.accounts,
+            render: this.render,
             triggerTimeoutMs: config.kernel?.handlerTimeout, // 插件规则执行超时
             policy: config.plugin, // 启用策略（config/plugin.yaml）
         });
@@ -191,6 +195,8 @@ export class App {
     /** 清理启动中或运行中的资源；可安全重复调用。 */
     async #cleanupRuntime() {
         await this.plugins.shutdown();
+        // 插件已停，引擎没人会再用
+        await this.render.close();
         clearInterval(this.#housekeeping);
         this.#housekeeping = null;
 

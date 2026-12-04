@@ -50,7 +50,7 @@ export { loadModules } from './load.js';
 
 export { ok, fail } from '../src/action/response.js';
 export { RetCode } from '../src/shared/retcode.js';
-export { ActionError, PluginError } from '../src/shared/errors.js';
+export { ActionError, PluginError, ShotiumError } from '../src/shared/errors.js';
 
 // ── 枚举 ────────────────────────────────────────────────────
 

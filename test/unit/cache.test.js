@@ -279,8 +279,14 @@ function makeAdapter(mediaOptions = {}, config = {}) {
 test('基类 downloadMedia 处理内嵌与 data URL', async () => {
     const { adapter } = makeAdapter();
     const payload = PNG.toString('base64');
-    assert.equal((await adapter.downloadMedia({ type: 'image', data: { file_id: `base64://${payload}` } }))?.length, PNG.length);
-    assert.equal((await adapter.downloadMedia({ type: 'image', data: { file_id: `data:image/png;base64,${payload}` } }))?.length, PNG.length);
+    assert.equal(
+        (await adapter.downloadMedia({ type: 'image', data: { file_id: `base64://${payload}` } }))?.length,
+        PNG.length
+    );
+    assert.equal(
+        (await adapter.downloadMedia({ type: 'image', data: { file_id: `data:image/png;base64,${payload}` } }))?.length,
+        PNG.length
+    );
 });
 
 test('基类 downloadMedia 对平台编号返回 null', async () => {
@@ -290,7 +296,10 @@ test('基类 downloadMedia 对平台编号返回 null', async () => {
 
 test('adapter.emit 落盘后再上抛，插件拿到 file_path', async () => {
     const { adapter, emitted } = makeAdapter();
-    const event = { type: 'message', message: [{ type: 'image', data: { file_id: `base64://${PNG.toString('base64')}` } }] };
+    const event = {
+        type: 'message',
+        message: [{ type: 'image', data: { file_id: `base64://${PNG.toString('base64')}` } }],
+    };
     await adapter.emit(event);
 
     assert.equal(emitted.length, 1, '应上抛一次');
@@ -300,7 +309,10 @@ test('adapter.emit 落盘后再上抛，插件拿到 file_path', async () => {
 
 test('缓存关闭时 adapter.emit 直接上抛', async () => {
     const { adapter, emitted } = makeAdapter({ enabled: false });
-    const event = { type: 'message', message: [{ type: 'image', data: { file_id: `base64://${PNG.toString('base64')}` } }] };
+    const event = {
+        type: 'message',
+        message: [{ type: 'image', data: { file_id: `base64://${PNG.toString('base64')}` } }],
+    };
     await adapter.emit(event);
     assert.equal(emitted.length, 1);
     assert.equal(emitted[0].message[0].data.file_path, undefined);

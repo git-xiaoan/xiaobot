@@ -1,7 +1,8 @@
 /**
  * 框架错误
  *
- * 所有可预期错误都继承 `XiaobotError`，并携带 `retcode`（OneBot v12 返回码）。
+ * 除 `ShotiumError` 外，所有可预期错误都继承 `XiaobotError`，并携带 `retcode`
+ * （OneBot v12 返回码）。渲染不涉及协议返回码，直接继承 `Error`。
  *
  * 一个错误类型 = 一个 class；同类错误的共同行为加在对应子类上。
  *
@@ -49,5 +50,13 @@ export class AdapterError extends XiaobotError {
 export class PluginError extends XiaobotError {
     constructor(message, options = {}) {
         super(message, { code: 'ERR_PLUGIN', ...options });
+    }
+}
+
+/** 图片渲染失败 */
+export class ShotiumError extends Error {
+    constructor(message, options = {}) {
+        super(message, options);
+        this.name = 'ShotiumError';
     }
 }

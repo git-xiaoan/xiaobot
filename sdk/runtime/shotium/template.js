@@ -1,6 +1,6 @@
 import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
-import { ShotiumError } from './errors.js';
+import { ShotiumError } from '../../../src/shared/errors.js';
 
 /**
  * 模板引擎（art-template 常用子集）

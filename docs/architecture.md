@@ -66,6 +66,7 @@ flowchart TB
 | 账号 | `src/core/account` | 索引、状态、连接绑定 |
 | 事件 | `src/event` | 校验、去重、触发表、分发 |
 | 插件 | `src/core/plugin` | 发现、依赖、Worker 宿主 |
+| 渲染 | `src/core/render` | 进程内唯一 shotium 引擎，供插件经 RPC 借用 |
 | 动作 | `src/action` | 动作注册与路由 |
 | 指令 | `src/command` | 内核指令注册与内置指令 |
 

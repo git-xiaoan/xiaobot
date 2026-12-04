@@ -63,6 +63,7 @@ export class PluginHost {
      *   pluginId: string, manifest: any,
      *   triggers: import('../../event/trigger-table.js').TriggerTable,
      *   dispatcher: any, accounts: any,
+     *   render: { capture: (url: string, settings: any, owner: string) => Promise<Buffer> },
      *   services: {
      *     register: (host: PluginHost, name: string, methods: string[]) => void,
      *     unregister: (host: PluginHost, name: string) => void,
@@ -81,6 +82,8 @@ export class PluginHost {
         this.triggers = options.triggers;
         this.dispatcher = options.dispatcher;
         this.accounts = options.accounts;
+        // 渲染引擎在主进程唯一持有，这里只是转发
+        this.render = options.render ?? null;
         this.services = options.services;
         this.timeoutMs = options.timeoutMs ?? 15_000;
         // 规则执行要等插件跑完（对话可能调模型），比管理类调用宽松得多
@@ -388,10 +391,16 @@ export class PluginHost {
         }
     }
 
-    #post(message) {
+    /**
+     * 向 worker 发消息
+     * @param {any} message
+     * @param {ArrayBuffer[]} [transferList] 转移所有权的缓冲区
+     */
+    #post(message, transferList) {
         const worker = this.#worker;
         if (!worker) throw new PluginError(`插件 ${this.pluginId} 未启动`);
-        worker.postMessage(message);
+        if (transferList?.length) worker.postMessage(message, transferList);
+        else worker.postMessage(message);
     }
 
     #call(method, payload, timeoutMs = this.timeoutMs) {
@@ -459,15 +468,22 @@ export class PluginHost {
             case 'rpc': {
                 const { requestId, method, args } = message;
                 // worker 已结束时回执发不出去：worker 侧请求由自身超时兜底
-                const reply = (payload) => {
+                const reply = (payload, transferList) => {
                     try {
-                        this.#post({ kind: 'rpc-result', requestId, ...payload });
+                        this.#post({ kind: 'rpc-result', requestId, ...payload }, transferList);
                     } catch {
                         // worker 已结束
                     }
                 };
                 try {
-                    reply({ ok: true, value: await this.#handleRpc(method, args ?? {}) });
+                    const value = await this.#handleRpc(method, args ?? {});
+                    // 出图结果是独占的连续内存：转移所有权可省掉一次跨线程克隆
+                    if (Buffer.isBuffer(value)) {
+                        const bytes = new Uint8Array(value);
+                        reply({ ok: true, value: bytes }, [bytes.buffer]);
+                    } else {
+                        reply({ ok: true, value });
+                    }
                 } catch (error) {
                     reply({ ok: false, error: messageOf(error) });
                 }
@@ -483,6 +499,10 @@ export class PluginHost {
             case 'action': {
                 // 归属强制为 Plugin，不信任 worker 传来的 origin
                 return this.dispatcher.call({ ...args, origin: 'Plugin' });
+            }
+            case 'render': {
+                if (!this.render) throw new PluginError('渲染服务不可用');
+                return this.render.capture(args.url, args.settings ?? {}, this.pluginId);
             }
             case 'service.resolve': {
                 return this.services?.resolve(args.name) ?? null;
@@ -530,9 +550,7 @@ export class PluginHost {
                             return (await this.#call('trigger', payload, this.triggerTimeoutMs)) === true;
                         } catch (error) {
                             // 超时 / 崩溃：按不传递处理，避免下游插件被误触发
-                            logger.warn(
-                                `${this.pluginId}#${trigger.index} 未按时返回，停止传递: ${messageOf(error)}`
-                            );
+                            logger.warn(`${this.pluginId}#${trigger.index} 未按时返回，停止传递: ${messageOf(error)}`);
                             return false;
                         }
                     },

@@ -43,6 +43,8 @@ export class PluginManager {
         this.eventBus = options.eventBus;
         this.dispatcher = options.dispatcher;
         this.accounts = options.accounts;
+        // 渲染引擎由 App 创建，这里只转发给宿主
+        this.render = options.render ?? null;
         // 全局触发表：插件规则与内核指令都在这里登记，事件只走一条分发路径
         this.triggers = new TriggerTable();
         // 插件规则执行超时（含 AI 对话），与总线分发回调的超时保持一致
@@ -93,6 +95,7 @@ export class PluginManager {
             triggers: this.triggers,
             dispatcher: this.dispatcher,
             accounts: this.accounts,
+            render: this.render,
             services: this.#broker,
             triggerTimeoutMs: this.triggerTimeoutMs,
             // 线程非预期退出（包括插件自己调 process.exit(0)）都算崩溃

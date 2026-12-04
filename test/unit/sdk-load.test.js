@@ -44,7 +44,7 @@ test('批量导入各模块的 default 导出', async () => {
         assert.deepEqual(
             mods.map((m) => m.title),
             ['A', 'B'],
-            '按路径字典序返回',
+            '按路径字典序返回'
         );
     } finally {
         fs.rmSync(dir, { recursive: true, force: true });

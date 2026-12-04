@@ -109,10 +109,7 @@ test('解析非法 key 返回 null', () => {
 
 test('由字段构造 key 与从事件推导一致', () => {
     assert.equal(Session.build({ scope: 'group', platform: 'qq', id: '123' }), 'group-qq-123');
-    assert.equal(
-        Session.build({ scope: 'channel', platform: 'qq', id: 'c1', guildId: 'g1' }),
-        'channel-qq-g1_c1'
-    );
+    assert.equal(Session.build({ scope: 'channel', platform: 'qq', id: 'c1', guildId: 'g1' }), 'channel-qq-g1_c1');
     assert.equal(Session.build({ scope: 'private', platform: 'qq', id: 20001 }), 'private-qq-20001');
     // 平台必须是小写字母开头的规范名，不做静默归一
     assert.equal(Session.build({ scope: 'group', platform: 'QQ', id: '1' }), null);

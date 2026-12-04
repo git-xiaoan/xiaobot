@@ -467,7 +467,10 @@ export default class Lower extends Plugin {
 `;
 
     const { manager, eventBus, calls } = await makeManager(lower, {
-        extraPlugins: [{ name: 'zhigh', source: `
+        extraPlugins: [
+            {
+                name: 'zhigh',
+                source: `
 import { Plugin } from 'xiaobot/sdk';
 
 export default class High extends Plugin {
@@ -480,7 +483,9 @@ export default class High extends Plugin {
 
     async run(e) { await e.reply('high'); }
 }
-` }],
+`,
+            },
+        ],
     });
     t.after(() => manager.shutdown());
 
@@ -518,7 +523,10 @@ export default class First extends Plugin {
 `;
 
     const { manager, eventBus, calls } = await makeManager(first, {
-        extraPlugins: [{ name: 'z-plugin', source: `
+        extraPlugins: [
+            {
+                name: 'z-plugin',
+                source: `
 import { Plugin } from 'xiaobot/sdk';
 
 export default class Zed extends Plugin {
@@ -531,7 +539,9 @@ export default class Zed extends Plugin {
 
     async run(e) { await e.reply('from-z'); }
 }
-` }],
+`,
+            },
+        ],
     });
     t.after(() => manager.shutdown());
 

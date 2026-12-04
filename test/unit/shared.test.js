@@ -159,12 +159,18 @@ test('持久化定义找不到实现时跳过并告警', async () => {
 
     const dir = await makeTempDir('timers-');
     const file = path.join(dir, 'timers.json');
-    await writeFile(file, JSON.stringify([{ kind: 'cron', expression: '0 0 8 * * *', key: 'gone', label: '已删除', persist: true }]));
+    await writeFile(
+        file,
+        JSON.stringify([{ kind: 'cron', expression: '0 0 8 * * *', key: 'gone', label: '已删除', persist: true }])
+    );
 
     const timers = new Timers({ file, resolve: () => null });
     timers.load();
     assert.equal(timers.defined, 0, '实现不存在时不应登记');
-    assert.ok(warnings.some((line) => line.includes('找不到实现 gone')), `应告警，实际：${warnings.join(' | ')}`);
+    assert.ok(
+        warnings.some((line) => line.includes('找不到实现 gone')),
+        `应告警，实际：${warnings.join(' | ')}`
+    );
     timers.dispose();
 });
 

@@ -1,8 +1,11 @@
 /**
  * 定时任务的持久化
  *
- * 一个插件一个文件：`data/timers/<插件ID>.json`，形如 `{ tasks: [...] }`。
+ * 一个插件一个文件：`data/timers/<插件ID>.json`，形如 `{ tasks: [...], lastRun: { key: 时间戳 } }`。
  * 原子写入（临时文件 + 改名），进程被杀不会留下截断的 JSON。
+ *
+ * `lastRun` 是运行状态，与插件声明的任务定义分开存：定义由插件写，
+ * 触发时间由调度器写，混在一起会让定义变得不可预测。
  *
  * 只负责读写，不参与调度：`read()` 返回原始记录数组，怎么还原由上层决定。
  *
@@ -35,14 +38,41 @@ export class TimerStore {
      * @returns {any[]}
      */
     read() {
-        if (!this.#file) return [];
+        return this.#readFile().tasks;
+    }
+
+    /**
+     * 读回「上次触发时间」表
+     *
+     * 键是任务 key，值是时间戳（毫秒）。旧文件没有这个字段时返回空对象。
+     * @returns {Record<string, number>}
+     */
+    readLastRun() {
+        return this.#readFile().lastRun;
+    }
+
+    /**
+     * 解析记录文件（任务与 lastRun 共用一次读盘）
+     * @returns {{ tasks: any[], lastRun: Record<string, number> }}
+     */
+    #readFile() {
+        const empty = { tasks: [], lastRun: {} };
+        if (!this.#file) return empty;
         let data;
         try {
             data = JSON.parse(readFileSync(this.#file, 'utf8'));
         } catch {
-            return [];
+            return empty;
         }
-        return Array.isArray(data?.tasks) ? data.tasks : [];
+        const tasks = Array.isArray(data?.tasks) ? data.tasks : [];
+        /** @type {Record<string, number>} */
+        const lastRun = {};
+        if (data?.lastRun && typeof data.lastRun === 'object' && !Array.isArray(data.lastRun)) {
+            for (const [key, value] of Object.entries(data.lastRun)) {
+                if (typeof value === 'number' && Number.isFinite(value)) lastRun[key] = value;
+            }
+        }
+        return { tasks, lastRun };
     }
 
     /**
@@ -50,11 +80,13 @@ export class TimerStore {
      *
      * 落盘失败只记日志：任务在内存里照常生效，不该因为磁盘问题打断调度。
      * @param {any[]} tasks 只传需要持久化的定义
+     * @param {Record<string, number>} [lastRun] 上次触发时间表，不传则保留磁盘上的
      */
-    write(tasks) {
+    write(tasks, lastRun) {
         if (!this.#file) return;
         try {
-            writeAtomic(this.#file, `${JSON.stringify({ tasks }, null, 4)}\n`);
+            const payload = { tasks, lastRun: lastRun ?? this.readLastRun() };
+            writeAtomic(this.#file, `${JSON.stringify(payload, null, 4)}\n`);
         } catch (error) {
             logger.warn(`定时任务落盘失败: ${error.message}`);
         }

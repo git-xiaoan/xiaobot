@@ -147,8 +147,10 @@ test('方法名任务落盘，重启后按名字还原', async () => {
                 kind: 'interval',
                 ms: 60_000,
                 persist: true,
+                catchUp: false,
             },
         ],
+        lastRun: {},
     });
     first.dispose();
 

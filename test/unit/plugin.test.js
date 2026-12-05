@@ -662,8 +662,10 @@ export default class TimerFile extends Plugin {
                 kind: 'interval',
                 ms: 20,
                 persist: true,
+                catchUp: false,
             },
         ],
+        lastRun: {},
     });
 
     // 停用会释放线程，但定义留在磁盘

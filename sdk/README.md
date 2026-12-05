@@ -409,7 +409,7 @@ async remind(data) {
 | `at(key, when, handler?, options?)` | 指定时刻，`Date` 或时间戳 |
 | `cron(key, expression, handler?, options?)` | node-schedule 表达式 |
 
-`options` 是 `{ label?, data? }`。`handler` 传**方法名**（可持久化）；传函数只活在内存里，进程重启后丢失并告警；省略时用 `key` 作方法名。
+`options` 是 `{ label?, data?, catchUp? }`。`handler` 传**方法名**（可持久化）；传函数只活在内存里，进程重启后丢失并告警；省略时用 `key` 作方法名。
 
 **任务由 `key` 标识，同一个 `key` 再次登记即更新** —— 所以 `onStart` 重复执行不会凭空多出任务。需要同时挂多个同类任务时用不同的 `key`：
 
@@ -417,6 +417,20 @@ async remind(data) {
 this.timers.at('remind-a', t1, 'remind', { data: { text: '开会' } });
 this.timers.at('remind-b', t2, 'remind', { data: { text: '交作业' } });
 ```
+
+### 补跑（`catchUp`）
+
+SDK 记录每个任务的上次触发时间。声明 `catchUp: true` 后，建句柄时（启动、恢复、重新登记）若发现「本该触发的那一次没跑过」，立即补跑**一次**：
+
+```js
+this.timers.cron('daily', '5 0 * * *', 'runDaily', { label: '每日签到', catchUp: true });
+```
+
+- 只补**最近错过的一次**，不补齐中间所有次数；多次重启也只补一次。
+- `cron` 支持任意表达式（`0 */6 * * *`、`0 8 * * 1` 都行），`interval` 按「上次 + 一个周期」判断。
+- `at` / `timeout` 时刻已过且开了 `catchUp` 时，立即补跑一次再丢弃任务。
+- 默认 `false`：不记录触发时间，零额外开销。
+- 首次登记不会补跑（以登记时刻为基准），避免新装插件立刻执行历史缺口。
 
 定义落盘到 `data/timers/<插件ID>.json`，插件暂停、停用乃至进程重启后自动还原。恢复靠**方法名 + data**：函数不落盘，插件代码不变，方法名就能找回行为，`data` 还原业务上下文。
 

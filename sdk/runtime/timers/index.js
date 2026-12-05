@@ -12,7 +12,11 @@
  *
  * 四个登记方法都是 `(key, 规则, handler?, options?)`：
  * - `handler` 可传方法名、函数，或直接给 `options`（此时回调用 `key` 作方法名）
- * - `options` 是 `TaskOptions`（`{ label?, data? }`）
+ * - `options` 是 `TaskOptions`（`{ label?, data?, catchUp? }`）
+ *
+ * `catchUp: true` —— 补跑。SDK 记录每个任务上次触发时间；建句柄时
+ * （启动、恢复、重新登记）若发现「本来该触发的那一次没跑过」，立即补跑**一次**。
+ * 只补最近错过的一次，不会补齐中间所有次数；重启多次也只补一次。
  *
  * 「什么时候触发」在 `handles.js`，「怎么存」在 `store.js`，本文件只编排。
  *
@@ -22,7 +26,18 @@
 import { logger } from '../../../src/shared/logger/logger.js';
 import { createHandle } from './handles.js';
 import { TimerStore } from './store.js';
-import { assertCron, assertKey, assertPositive, describe, toTimestamp } from './validate.js';
+
+/** `#lastRun` 写盘节流窗口：窗口内的触发只更新内存，停用/退出时再统一落盘 */
+const LAST_RUN_FLUSH_MS = 30_000;
+import {
+    assertCatchUp,
+    assertCron,
+    assertKey,
+    assertPositive,
+    describe,
+    previousCronTime,
+    toTimestamp,
+} from './validate.js';
 
 export class Timers {
     /** @type {Map<string, { def: any, handler: Function | null }>} 定义；handler 为 null 表示实现缺失（保留在磁盘） */
@@ -37,6 +52,12 @@ export class Timers {
     #resolve;
     /** @type {TimerStore} */
     #store;
+    /** @type {Map<string, number>} 上次触发时间（只记录 `catchUp` 任务） */
+    #lastRun = new Map();
+    /** 上次把 `#lastRun` 刷到磁盘的时刻（写盘节流用） */
+    #lastRunFlushedAt = 0;
+    /** 节流窗口内有未落盘的变更 */
+    #lastRunDirty = false;
     /** 暂停中：定义保留、句柄暂停创建 */
     #paused = false;
 
@@ -141,6 +162,7 @@ export class Timers {
     cancel(key) {
         if (!this.#tasks.delete(key)) return false;
         this.#cancelHandle(key);
+        this.#lastRun.delete(key);
         this.#write();
         return true;
     }
@@ -155,6 +177,9 @@ export class Timers {
      */
     load() {
         let orphan = 0;
+
+        // 触发时间只用于补跑判定：先载入，再按定义逐个还原
+        this.#lastRun = new Map(Object.entries(this.#store.readLastRun()));
 
         for (const def of this.#store.read()) {
             if (!def || typeof def.key !== 'string' || !def.key) continue;
@@ -179,6 +204,8 @@ export class Timers {
 
     /** 暂停：取消全部句柄，任务定义保留 */
     pause() {
+        // 先冲刷节流窗口内的上次触发时间：否则恢复时会拿旧值误判成「错过」
+        this.#flushLastRun();
         this.#paused = true;
         this.#cancelAll();
         return this;
@@ -201,9 +228,19 @@ export class Timers {
 
     /** 取消全部任务并清空定义（插件停用时由框架调用） */
     dispose() {
+        this.#flushLastRun();
         this.#cancelAll();
         this.#tasks.clear();
+        this.#lastRun.clear();
         return this;
+    }
+
+    /** 若节流窗口内有未落盘的上次触发时间，补一次写盘 */
+    #flushLastRun() {
+        if (!this.#lastRunDirty) return;
+        this.#lastRunDirty = false;
+        this.#lastRunFlushedAt = Date.now();
+        this.#write();
     }
 
     /**
@@ -219,8 +256,10 @@ export class Timers {
      */
     reload() {
         const paused = this.#paused;
+        this.#flushLastRun();
         this.#cancelAll();
         this.#tasks.clear();
+        this.#lastRun.clear();
         this.load();
         const before = this.#tasks.size;
         if (!paused) this.resume();
@@ -232,6 +271,7 @@ export class Timers {
     clear() {
         this.#cancelAll();
         this.#tasks.clear();
+        this.#lastRun.clear();
         this.#store.clear();
         return this;
     }
@@ -271,16 +311,23 @@ export class Timers {
             expression: spec.expression,
             data: opts.data,
             persist: named,
+            // 补跑：只在明确开启时记录触发时间，否则零开销
+            catchUp: assertCatchUp(opts.catchUp),
         };
+
+        // 首次登记且从未跑过：以当前时刻为基准，否则一装上就会把历史「缺口」当成错过
+        const seedLastRun = def.catchUp && !this.#lastRun.has(name);
 
         // 覆盖同名任务：先撤旧句柄，避免两份同时跑
         this.#cancelHandle(name);
 
         this.#tasks.set(name, { def, handler: named ? this.#lookup(name, handlerName) : ref });
+        // 必须在 #tasks.set 之后：先落盘会写出不含当前任务的定义（函数式任务会因此丢失）
+        if (seedLastRun) this.#lastRun.set(name, Date.now());
         // 先建句柄再落盘：写文件是同步 IO，排在短延时任务前面会把它拖成「已过期」
         const created = this.#paused || this.#spawn(name);
         if (!created) logger.warn(`定时任务「${def.label || name}」的时刻已过，未创建`);
-        if (named) this.#write();
+        if (named || seedLastRun) this.#write();
 
         return { key: name, cancel: () => this.cancel(name) };
     }
@@ -307,10 +354,77 @@ export class Timers {
         const handle = createHandle(def, () => this.#fire(key, handler));
         if (!handle) {
             this.#tasks.delete(key);
+            this.#lastRun.delete(key);
+            this.#write();
+            // 时刻已过：声明了补跑就立即执行一次，而不是静默丢弃
+            if (def.catchUp) {
+                logger.info(`定时任务「${def.label || key}」的时刻已过，立即补跑一次`);
+                this.#run(handler, def.label || key, def.data);
+            }
             return false;
         }
         this.#handles.set(key, handle);
+        this.#catchUp(key, def, handler);
         return true;
+    }
+
+    /**
+     * 建句柄后判定是否需要补跑
+     *
+     * 条件：任务声明了 `catchUp`，且「本该触发的那一次」晚于上次执行时间。
+     * 只补最近一次；补完立即记录时间，所以多次重启不会重复补。
+     *
+     * - cron：算截止现在最近一个触发点
+     * - interval：上次执行 + 一个周期已过
+     * - at / timeout：时刻已过（`createHandle` 返回 null 已处理，这里不会走到）
+     *
+     * @param {string} key
+     * @param {any} def
+     * @param {Function} handler
+     */
+    #catchUp(key, def, handler) {
+        if (!def.catchUp) return;
+        const last = this.#lastRun.get(key);
+        if (typeof last !== 'number') return;
+
+        const now = Date.now();
+        let due = null;
+        if (def.kind === 'cron') {
+            // 已在内部判断「最近一次触发是否晚于上次执行」，没错过时返回 null
+            due = previousCronTime(def.expression, last, now);
+        } else if (def.kind === 'interval') {
+            due = last + def.ms <= now ? last + def.ms : null;
+        }
+        if (due === null) return;
+
+        logger.info(`定时任务「${def.label || key}」错过 ${new Date(due).toISOString()} 的触发，立即补跑一次`);
+        this.#markRun(key);
+        this.#run(handler, def.label || key, def.data);
+    }
+
+    /**
+     * 记录触发时间（只对声明了补跑的任务落盘）
+     *
+     * 写盘做节流：秒级 interval 每次都同步写文件会明显拖慢事件循环，
+     * 而补跑判定对“上次执行时间”的精度要求只需到分钟级。
+     * 内存值每次都更新；磁盘最多每 `#lastRunFlushMs` 落一次，
+     * 进程被杀最多丢失这个窗口内的精度（仍远小于任何正常触发间隔）。
+     *
+     * @param {string} key
+     */
+    #markRun(key) {
+        const task = this.#tasks.get(key);
+        if (!task?.def.catchUp) return;
+        this.#lastRun.set(key, Date.now());
+
+        const now = Date.now();
+        if (now - this.#lastRunFlushedAt < LAST_RUN_FLUSH_MS) {
+            this.#lastRunDirty = true;
+            return;
+        }
+        this.#lastRunFlushedAt = now;
+        this.#lastRunDirty = false;
+        this.#write();
     }
 
     /**
@@ -328,6 +442,7 @@ export class Timers {
         if (task.def.kind !== 'interval' && task.def.kind !== 'cron') {
             this.#retire(key);
         }
+        this.#markRun(key);
         this.#run(handler, task.def.label || key, task.def.data);
     }
 
@@ -368,7 +483,13 @@ export class Timers {
     /** 落盘：只写可持久化的定义（含实现缺失的记录，避免误删） */
     #write() {
         const tasks = [...this.#tasks.values()].map(({ def }) => def).filter((def) => def.persist);
-        this.#store.write(tasks);
+        // 只保留磁盘上真实存在的任务的时间戳：函数式任务不落盘，留着就是垃圾
+        const persisted = new Set(tasks.map((def) => def.key));
+        const lastRun = {};
+        for (const [key, value] of this.#lastRun) {
+            if (persisted.has(key)) lastRun[key] = value;
+        }
+        this.#store.write(tasks, lastRun);
     }
 
     /**
@@ -388,4 +509,5 @@ export class Timers {
  * @typedef {Object} TaskOptions
  * @property {string} [label] 日志与列表展示用的人类可读名，默认空
  * @property {unknown} [data] 回调入参，随任务落盘，触发时作为第一个参数交给回调
+ * @property {boolean} [catchUp] 补跑：重启/恢复后若发现错过一次触发，立即补跑一次（默认 false）
  */

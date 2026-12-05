@@ -98,7 +98,10 @@ test('回调异常交给 onError，不中断进程', async () => {
         { label: '测试任务' }
     );
 
-    await new Promise((resolve) => setTimeout(resolve, 40));
+    // 等回调真的执行完：全量并发跑测试时 40ms 偶发不足，给足余量但不拖慢整体
+    for (let i = 0; i < 50 && errors.length === 0; i += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+    }
     assert.deepEqual(errors, [['测试任务', 'boom']]);
     timers.dispose();
 });

@@ -1,4 +1,4 @@
-/// <reference path="./types.d.ts" />
+/// <reference path="./index.d.ts" />
 /**
  * xiaobot 插件 SDK
  *
@@ -27,6 +27,12 @@ export { extractText, toAltMessage } from '../src/shared/message/message.js';
 // 已进入生命周期钩子的代码优先用 `this.paths`。两者是同一个对象。
 
 export { PATHS as paths } from '../src/shared/paths.js';
+
+// ── 插件上下文（无 `this` 的代码用） ────────────────────────
+// `apps/` 模块里导出的普通函数、`src/` 下被 import 的工具函数拿不到
+// `this.ctx`，用 `pluginContext()` 取同一个对象。只能在 `onLoad` 之后调用。
+
+export { pluginContext } from './runtime/context.js';
 
 // ── 日志 ────────────────────────────────────────────────────
 // 模块级单例：插件在任意文件里 `import { logger } from 'xiaobot/sdk'` 就能用，

@@ -239,6 +239,30 @@ export class Plugin {
         return this.ctx?.effect?.(factory) ?? (() => {});
     }
 
+    /**
+     * 启动外部进程，插件停用/卸载时框架自动结束
+     *
+     * 省去「自己维护 children 集合 + 在 onStop 里逐个 kill」：
+     * 子进程正常结束时自动注销，停用与卸载时连同子孙进程一起结束（3 秒上限）。
+     *
+     * 返回值与 `node:child_process.spawn` 一致，额外提供 `done` Promise。
+     * 输出有上限（每个流 512 KB），超出后保留头尾并把 `truncated` 置为 `true`：
+     *
+     * ```js
+     * const child = this.spawn('python', ['-u', 'main.py'], { cwd });
+     * const { code, stdout, stderr, truncated } = await child.done;
+     * ```
+     *
+     * @param {string} command
+     * @param {string[]} [args]
+     * @param {object} [options] 同 `child_process.spawn` 的 options
+     * @returns {any} `ChildProcess & { done: Promise<{ code, signal, stdout, stderr, truncated }> }`
+     */
+    spawn(command, args, options) {
+        if (!this.ctx?.spawn) throw new Error('插件尚未绑定上下文，无法启动子进程');
+        return this.ctx.spawn(command, args, options);
+    }
+
     // ── 生命周期 ────────────────────────────────────────────
     // 五个钩子都可以不写；模块的同名钩子由框架驱动，覆盖时不需要 `super.onLoad()`。
 

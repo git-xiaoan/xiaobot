@@ -37,6 +37,9 @@ export interface Paths {
     readonly packageFile: string;
 }
 
+/** 全局路径（冻结对象），与 `ctx.paths` 是同一个 */
+export const paths: Paths;
+
 // ── 消息段 ───────────────────────────────────────────────────
 
 /** 消息段。`type` 是段类型，`data` 由各段自行定义 */
@@ -63,6 +66,9 @@ export interface SegmentBuilder {
     reply(messageId: string, userId?: string | number): MessageSegment;
     [name: string]: (...args: any[]) => MessageSegment;
 }
+
+/** 消息段构造器实例，与 `ctx.seg` 是同一个 */
+export const seg: SegmentBuilder;
 
 // ── 账号 ─────────────────────────────────────────────────────
 
@@ -472,12 +478,7 @@ export function newId(): string;
  *
  * `ms` 为 0 或不合法时不限制，原样返回。超时以 `ActionError` 拒绝。
  */
-export function withTimeout<T>(
-    input: Promise<T> | T,
-    ms: number,
-    message?: string,
-    retcode?: number
-): Promise<T>;
+export function withTimeout<T>(input: Promise<T> | T, ms: number, message?: string, retcode?: number): Promise<T>;
 
 /** 当前秒级时间戳 */
 export function nowSeconds(): number;
@@ -512,12 +513,7 @@ export class Semaphore {
 export function ok<T = unknown>(data?: T, echo?: string): ActionResponse<T>;
 
 /** 失败响应 */
-export function fail<T = unknown>(
-    retcode: number,
-    message?: string,
-    echo?: string,
-    data?: T
-): ActionResponse<T>;
+export function fail<T = unknown>(retcode: number, message?: string, echo?: string, data?: T): ActionResponse<T>;
 
 // ── 返回码与状态 ────────────────────────────────────────────
 

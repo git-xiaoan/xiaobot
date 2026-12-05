@@ -25,6 +25,7 @@ import { applyPlugin, declarationsOf } from './declarations.js';
 import { runAppHooks } from '../plugin.js';
 import { WorkerStorage } from './storage.js';
 import { Timers } from './timers/index.js';
+import { ChildProcesses } from './child-processes.js';
 
 /** RPC 结果里的错误只需要一行摘要，不需要整段堆栈 */
 function format(value) {
@@ -90,6 +91,37 @@ export function mergeDeclarations(list) {
 }
 
 /**
+ * 当前线程的插件上下文
+ *
+ * worker 线程与运行时一一对应，所以这是一个线程级单例。
+ * `pluginContext()` 的取值来自这里，供拿不到 `this.ctx` 的代码
+ * （apps 模块顶层、被 import 的普通模块）使用。
+ *
+ * @type {any | null}
+ */
+let activeContext = null;
+
+/**
+ * 取当前线程的插件上下文
+ *
+ * 与 `this.ctx` 是同一个对象。设计给「不在插件实例上」的代码：
+ * `apps/` 模块里导出的普通函数、`src/` 下被 import 的工具函数 ——
+ * 它们没有 `this`，也收不到事件对象。
+ *
+ * 只能在 `onLoad` 之后调用：更早（模块加载期、构造函数里）上下文还没挂上。
+ * 未就绪时抛错而不是返回 `null`，避免调用方各自判空，把「启动顺序错了」
+ * 伪装成「没有数据」。
+ *
+ * @returns {any}
+ */
+export function pluginContext() {
+    if (!activeContext) {
+        throw new Error('插件上下文尚未就绪：只能在 onLoad 之后调用 pluginContext()');
+    }
+    return activeContext;
+}
+
+/**
  * 构造插件运行时
  *
  * @param {{
@@ -119,6 +151,8 @@ export function createRuntime(io) {
 
     /** @type {Array<() => void>} */
     const disposables = [];
+    /** 插件自己拉起的外部进程：停用/卸载时统一结束，避免留下孤儿进程 */
+    const children = new ChildProcesses();
     /** @type {Map<string, any>} 本线程对外提供的服务实现 */
     const exposed = new Map();
     /** @type {Map<string, any>} 远端服务的本地代理 */
@@ -312,6 +346,16 @@ export function createRuntime(io) {
             return disposeOnce(typeof cleanup === 'function' ? cleanup : () => {});
         },
 
+        /**
+         * 启动外部进程，插件停用/卸载时框架自动结束
+         *
+         * 返回值与 `node:child_process.spawn` 一致，额外提供 `done` Promise
+         * （收集 stdout/stderr 与退出码）。插件想提前结束进程可直接 `kill()`。
+         */
+        spawn(command, args, options) {
+            return children.spawn(command, args, options);
+        },
+
         provide,
         service,
         hasService,
@@ -366,6 +410,11 @@ export function createRuntime(io) {
 
     Object.defineProperty(ctx, 'storage', { get: () => storage, enumerable: true });
     Object.defineProperty(ctx, 'timers', { get: () => timers, enumerable: true });
+
+    // 线程级单例：`pluginContext()` 从这里取，供拿不到 `this.ctx` 的代码使用。
+    // 此时上下文已构造完成（getter 都是惰性取值），但 `setup` 之前各字段仍是初始值，
+    // 因此对外承诺的是「onLoad 之后可用」。
+    activeContext = ctx;
 
     // ── 事件 ────────────────────────────────────────────────
 
@@ -527,6 +576,8 @@ export function createRuntime(io) {
                 reportPluginError(`停止插件实例失败: ${format(error)}`);
             }
         }
+        // 插件自己的 onStop 可能只停了逻辑，外部进程统一在这里收尾
+        await children.killAll();
     }
 
     async function dispose() {
@@ -535,6 +586,7 @@ export function createRuntime(io) {
         rules.clear();
         exposed.clear();
         serviceProxies.clear();
+        await children.killAll();
         const items = [...disposables].reverse();
         disposables.length = 0;
         for (const fn of items) {

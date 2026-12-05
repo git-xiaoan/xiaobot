@@ -221,6 +221,15 @@ const { key, scope, platform, id, accountId, available } = e.session;
 await e.session.send('直接发到这个会话');  // 已绑好本次事件的发送账号
 ```
 
+「把这个人存成私聊会话键」时直接用下面两种写法，不要自己取平台再拼：
+
+```js
+e.privateKey;                          // 有事件时：private-qq-456
+Session.privateOf('qq', 456);          // 无事件时（定时推送、从 owner 构造）：同上
+```
+
+两者在平台或用户 ID 不合规范（缺字段、平台含 `-`）时都返回 `null`，不做静默改写。
+
 定时提醒、主动发言这类没有事件对象的路径用 `this.ctx.session(key, { accountId })`：**必须给出账号**，不给或账号不可用就是 `available === false`，插件自行跳过。框架不会按平台挑一个账号，也不会换号。
 
 ```js

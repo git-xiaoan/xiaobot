@@ -138,6 +138,19 @@ export class Session {
         return null;
     }
 
+    /**
+     * 某人私聊会话的标识（`private-<平台>-<用户ID>`）
+     *
+     * 「把这个人存成私聊会话键」的统一写法：平台或用户 ID 不合规范时返回 `null`，
+     * 不做静默改写。没有事件对象时（定时推送、从账号快照里的 owner 构造）用它。
+     * @param {string} platform
+     * @param {any} userId
+     * @returns {string|null}
+     */
+    static privateOf(platform, userId) {
+        return Session.build({ scope: 'private', platform, id: userId });
+    }
+
     // ── 实例 ────────────────────────────────────────────────
 
     /** 是否有可用的发送账号 */

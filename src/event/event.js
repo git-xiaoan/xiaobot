@@ -73,6 +73,18 @@ export class Event {
         return this.raw.user_id ?? null;
     }
 
+    /**
+     * 本事件用户的私聊会话标识（`private-<平台>-<用户ID>`）
+     *
+     * 等价于 `Session.privateOf(e.self.platform, e.userId)`。
+     * 「把这个人存成私聊会话键」时直接用，不必自己取平台再拼。
+     * 平台或用户 ID 不合规范（缺字段、含分隔符等）时返回 `null`。
+     * @returns {string|null}
+     */
+    get privateKey() {
+        return Session.privateOf(this.self?.platform, this.userId);
+    }
+
     get groupId() {
         return this.raw.group_id ?? null;
     }

@@ -200,6 +200,8 @@ export class Session {
         id: string | number;
         guildId?: string | number | null;
     }): string | null;
+    /** 私聊会话标识（`private-<平台>-<用户ID>`）；参数不合法时返回 `null` */
+    static privateOf(platform: string, userId: string | number | null | undefined): string | null;
 
     readonly key: string;
     readonly scope: 'group' | 'channel' | 'private';
@@ -234,6 +236,13 @@ export interface Event {
     readonly subType: string;
     readonly self: { platform: string; user_id: string } | null;
     readonly userId: string | null;
+    /**
+     * 本事件用户的私聊会话标识（`private-<平台>-<用户ID>`）
+     *
+     * 等价于 `Session.privateOf(e.self.platform, e.userId)`；
+     * 平台或用户 ID 不合规范时返回 `null`。
+     */
+    readonly privateKey: string | null;
     readonly groupId: string | null;
     readonly channelId: string | null;
     readonly guildId: string | null;

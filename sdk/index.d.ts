@@ -2,10 +2,12 @@
  * xiaobot 插件 SDK 类型声明
  *
  * 纯类型文件，零运行时开销。作用是让插件作者在 `this.ctx.` / `this.configs.`
- * 上拿到补全与跳转 —— 实现仍在内核里，这里只描述契约。
+ * 以及 `import { … } from 'xiaobot/sdk'` 上拿到补全与跳转 —— 实现仍在内核里，
+ * 这里只描述契约。
  *
- * 用法：不用手动引用。`sdk/index.js` 顶部有 `/// <reference path>`，
- * 编辑器解析 `xiaobot/sdk` 时会自动带上。
+ * **必须是 `index.d.ts`**：同目录同名时它优先于 `index.js` 作为类型来源。
+ * 若叫 `types.d.ts`，`sdk/index.js` 里那堆 `export { x } from './y.js'` 转发
+ * 就会顺着链子去读 `y.js` 的 JSDoc（多是 `any`），这里的声明一律不生效。
  */
 
 // ── 全局路径 ────────────────────────────────────────────────
@@ -289,16 +291,41 @@ export interface Event {
  * 键值存储
  *
  * SDK 附加模块：自己落盘到 `data/storage/<插件ID>.json`，框架不参与。
- * 读取同步（本地缓存），写入同步更新缓存并立即写入磁盘。
+ * 读取同步（本地缓存）；写入同步更新缓存并原子落盘（`.tmp` + rename）。
+ *
+ * 键名里的 `:` 是命名空间分隔符：`namespaceOf('x')` 的键形如 `x:y`，
+ * `keys()` 只返回本层，不回显更深一层（`x:y:z`）；根命名空间同理不包含任何 `:`。
  */
 export interface Storage {
     get<T = unknown>(key: string, fallback?: T): T;
     set<T = unknown>(key: string, value: T): T;
     has(key: string): boolean;
     delete(key: string): boolean;
+    /** 本层命名空间的键（不含更深一层的键） */
     keys(): string[];
+    /** 清空本层命名空间，一次性落盘 */
     clear(): void;
+    /** 读改写；`updater` 必须是同步函数，返回 `undefined` 视为删除 */
     update<T = unknown>(key: string, updater: (value: T) => T, fallback?: T): T;
+    /**
+     * 批量写入：区间内只落盘一次
+     *
+     * 区间内仍立即对读可见；`fn` 抛错时已写的键保留（与逐条 `set` 一致）。
+     */
+    batch<T>(fn: () => T): T;
+    /**
+     * 重新从磁盘加载，丢弃内存缓存
+     *
+     * 存储只在启动时读一次，运行期人工修改/删除文件不会生效。
+     * 需要接受外部改动时（重置数据、手工修复）主动调用。
+     * 不能在 `batch()` 区间内调用（会连批内未落盘的写入一起丢掉）。
+     * @returns `true` 加载成功；`false` 磁盘内容有问题（已进入保护状态）
+     */
+    reload(): boolean;
+    /** 是否有尚未成功落盘的改动（写盘失败时为 true，下次写入会重试） */
+    readonly dirty: boolean;
+    /** 磁盘内容是否已损坏（损坏期间写入只进内存、不落盘） */
+    readonly corrupted: boolean;
     namespaceOf(child: string): Storage;
 }
 
@@ -419,6 +446,152 @@ export interface Logger {
 
 /** 模块级日志器；写入端由运行时装配，插件不需要关心 */
 export const logger: Logger;
+
+/**
+ * 取当前线程的插件上下文（与 `this.ctx` 是同一个对象）
+ *
+ * 给拿不到 `this` 的地方用：`apps/` 模块里导出的普通函数、`src/` 下被 import 的工具函数。
+ *
+ * ```js
+ * import { pluginContext } from 'xiaobot/sdk';
+ * const space = () => pluginContext().storage.namespaceOf('prefs');
+ * ```
+ *
+ * 只能在 `onLoad` 之后调用（模块加载期、构造函数里上下文还没挂上）。
+ * 未就绪时抛错，不返回 `null`。
+ */
+export function pluginContext(): PluginContext;
+
+// ── 通用工具 ────────────────────────────────────────────────
+
+/** 生成唯一 ID（ULID） */
+export function newId(): string;
+
+/**
+ * 超时包装
+ *
+ * `ms` 为 0 或不合法时不限制，原样返回。超时以 `ActionError` 拒绝。
+ */
+export function withTimeout<T>(
+    input: Promise<T> | T,
+    ms: number,
+    message?: string,
+    retcode?: number
+): Promise<T>;
+
+/** 当前秒级时间戳 */
+export function nowSeconds(): number;
+
+/** 从任意值取出错误信息（Error 取 message，其余 `String()`） */
+export function messageOf(error: unknown): string;
+
+/** 截断到一行：换行替换为 `⏎`，超出 `max` 以 `…` 结尾；`max <= 0` 返回空串 */
+export function truncate(value: unknown, max?: number): string;
+
+/**
+ * 并发限流器：限制「同时进行」的任务数，超出的排队等待
+ *
+ * `acquire()` 取名额，用完必须 `release()` 归还。
+ */
+export class Semaphore {
+    /** @param limit 小于 1 或非数字时不限制 */
+    constructor(limit: number);
+    /** 是否启用限制 */
+    readonly enabled: boolean;
+    /** 当前在跑的任务数 */
+    readonly active: number;
+    /** 取一个名额，没有空位就排队 */
+    acquire(): Promise<void>;
+    /** 归还名额，或直接转交给队首 */
+    release(): void;
+}
+
+// ── 动作响应 ────────────────────────────────────────────────
+
+/** 成功响应 */
+export function ok<T = unknown>(data?: T, echo?: string): ActionResponse<T>;
+
+/** 失败响应 */
+export function fail<T = unknown>(
+    retcode: number,
+    message?: string,
+    echo?: string,
+    data?: T
+): ActionResponse<T>;
+
+// ── 返回码与状态 ────────────────────────────────────────────
+
+/** OneBot v12 返回码常量 */
+export const RetCode: Readonly<Record<string, number>>;
+
+/** 账号状态枚举（`registered` / `online` / `degraded` / `offline`） */
+export const AccountStatus: Readonly<{
+    REGISTERED: string;
+    ONLINE: string;
+    DEGRADED: string;
+    OFFLINE: string;
+    [key: string]: string;
+}>;
+
+// ── 消息段工具 ──────────────────────────────────────────────
+
+/** 直接构造消息段，等价于 `seg[type](...)` 的显式形式 */
+export function createSegment(type: string, data?: Record<string, unknown>): MessageSegment;
+
+/** 取全部 text 段拼接后的文本 */
+export function extractText(message: MessageSegment[] | MessageSegment | string | null | undefined): string;
+
+/** 消息的替代文本 */
+export function toAltMessage(message: MessageSegment[] | MessageSegment | null | undefined): string;
+
+// ── 子进程 ─────────────────────────────────────────────────
+
+/**
+ * `this.spawn()` 的启动选项
+ *
+ * 与 `node:child_process.spawn` 的 options 一致，常用的四个列出：
+ */
+export interface SpawnOptions {
+    /** 工作目录 */
+    cwd?: string;
+    /** 环境变量，默认继承父进程 */
+    env?: Record<string, string | undefined>;
+    /** 标准输入：默认管道 */
+    stdio?: 'pipe' | 'ignore' | 'inherit' | Array<any>;
+    /** Windows 下不弹控制台窗口 */
+    windowsHide?: boolean;
+    [key: string]: any;
+}
+
+/**
+ * 被托管的子进程
+ *
+ * 与 `node:child_process.spawn` 的返回值一致（`stdout` / `stderr` / `kill()` / 事件都在），
+ * 额外提供 `done`：收集 stdout/stderr 并在退出时 resolve 退出码。
+ * 启动失败（命令不存在）时 `done` 以 `code: -1` resolve，不抛出。
+ *
+ * 输出有上限（每个流 512 KB）：超出后保留头尾，`truncated` 为 `true`。
+ */
+export interface ManagedChildProcess {
+    readonly pid: number | undefined;
+    readonly stdout: any;
+    readonly stderr: any;
+    /** 结束进程；已结束时返回 false */
+    kill(signal?: string): boolean;
+    /** `true` 表示进程已结束 */
+    readonly killed: boolean;
+    /** 进程退出时的结果；命令不存在时 `code` 为 -1 */
+    readonly done: Promise<{
+        code: number;
+        signal: string | null;
+        stdout: string;
+        stderr: string;
+        /** 输出超过上限、被截断时为 true（只保留了头尾） */
+        truncated: boolean;
+    }>;
+    on(event: string, listener: (...args: any[]) => void): this;
+    once(event: string, listener: (...args: any[]) => void): this;
+}
 
 // ── 定时器 ─────────────────────────────────────────────────
 
@@ -592,6 +765,13 @@ export interface PluginContext {
     /** 托管资源：卸载时自动释放 */
     effect(factory: () => void | (() => void)): Disposable;
 
+    /**
+     * 启动外部进程；插件停用/卸载时框架自动结束
+     *
+     * 与 `node:child_process.spawn` 一致，额外带 `done` Promise。
+     */
+    spawn(command: string, args?: string[], options?: SpawnOptions): ManagedChildProcess;
+
     /** 登记跨插件服务（实现留在本线程，只把方法名报给内核） */
     provide(name: string, impl: Record<string, (...args: any[]) => unknown>): void;
     /** 取得远端服务代理，所有方法返回 Promise */
@@ -694,6 +874,14 @@ export class Plugin {
 
     /** 托管资源：插件停用/卸载时自动执行返回的清理函数 */
     effect(factory: () => void | (() => void)): Disposable;
+
+    /**
+     * 启动外部进程；插件停用/卸载时框架自动结束
+     *
+     * 省去自己维护 children 集合与 `onStop` 里逐个 kill。
+     * 与 `node:child_process.spawn` 一致，额外带 `done` Promise。
+     */
+    spawn(command: string, args?: string[], options?: SpawnOptions): ManagedChildProcess;
 
     onLoad(): Promise<void>;
     onStart(): Promise<void>;

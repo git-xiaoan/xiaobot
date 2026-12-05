@@ -7,9 +7,11 @@
     "type": "module",
     "private": true,
     "exports": {
-        "./sdk": "./sdk/index.js",
-        "./sdk/internal": "./sdk/internal.js",
-        "./package.json": "./package.json"
+        "./sdk": {
+            "types": "./sdk/index.d.ts",
+            "default": "./sdk/index.js"
+        },
+        "./sdk/internal": "./sdk/internal.js"
     },
     "scripts": {
         "app": "node .",

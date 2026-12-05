@@ -12,3 +12,5 @@
 # 用户插件投放区：内置功能在 src/builtin，此处仅放用户插件与示例
 /plugins/*
 !/plugins/example
+# scripts/link-sdk.js 为每个插件生成的解析垫片
+/plugins/*/node_modules

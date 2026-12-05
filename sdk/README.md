@@ -321,7 +321,30 @@ super({
 });
 ```
 
-目标文件已存在时不会覆盖。运行时：
+目标文件已存在时不会覆盖。声明过的目标文件与包内默认配置**分层合并**：
+
+```js
+// default.yaml: { replyPrefix: '', limit: 10, push: { toUser: true } }
+// settings.yaml: { limit: 3 }
+this.configs.get('settings', 'replyPrefix');        // ''  ← 默认值
+this.configs.get('settings', 'push.toUser');        // true ← 默认值
+this.configs.get('settings', 'limit');              // 3   ← 用户值优先
+```
+
+`all()` / `get()` 返回合并结果，插件升级新增的字段不用用户手动补。写回**只增不删**：
+
+```js
+this.configs.set('settings', 'replyPrefix', '[bot] ');
+// settings.yaml 变成 { limit: 3, replyPrefix: '[bot] ', push: { toUser: true } }
+// 用户已有值不变，缺失的默认字段被补进来，已有的字段不会被删除
+```
+
+合并规则：对象递归合并，**数组整体替换**，`undefined` 不覆盖，其它标量 / `null` 覆盖。
+
+- `file(name).raw()` / `configs.raw(name)` 只读用户文件（排查「哪些是用户自己设的」）；
+- `file(name).defaults()` / `configs.defaults(name)` 读包内默认值；
+- `delete()` 删的是用户文件里的值，删掉后回落到默认值；
+- `replace({})` 把用户文件清空，即整份重置为默认。
 
 ```js
 const prefix = this.configs.get('settings', 'replyPrefix', '');
@@ -331,6 +354,8 @@ this.configs.delete('settings', 'limit');
 this.configs.all('settings');
 this.configs.file('settings').replace({ replyPrefix: '[bot] ' });
 ```
+
+`configs` 声明的 `target` 只能是文件名（不能含目录分隔符），`config/<id>/` 是平铺目录。
 
 字段支持点号路径，例如 `user.profile.name`。配置文件根节点必须是对象；配置错误会抛出 `PluginError`。
 

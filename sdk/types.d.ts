@@ -334,16 +334,27 @@ export interface Renderer {
 
 /**
  * 单文件句柄。`field` 支持点号路径（`'a.b.c'`）。
+ *
+ * 声明了包内默认配置（`super({ configs })`）的文件是**分层**的：
+ * `all()` / `get()` 返回「默认值 ← 用户配置」的合并结果，插件升级新增的字段
+ * 不用用户手动补。写回时**只增不删**：补入默认值里缺少的字段，用户已写的值不变。
  */
 export interface PluginConfigFile {
     readonly name: string;
     exists(): boolean;
+    /** 合并后的完整配置（含默认值） */
     all(): Record<string, any>;
+    /** 只读用户文件本身，不含默认值 */
+    raw(): Record<string, any>;
+    /** 包内默认值；未声明时为 `{}` */
+    defaults(): Record<string, any>;
     get<T = unknown>(field: string, fallback?: T): T;
     has(field: string): boolean;
     set(field: string, value: unknown): Record<string, any>;
     setMany(patch: Record<string, any>): Record<string, any>;
+    /** 删除用户文件里的值，该字段回落到默认值 */
     delete(field: string): Record<string, any>;
+    /** 整份替换用户文件（落盘内容不含默认值，返回值为含默认值的完整配置）；`replace({})` 即重置为默认 */
     replace(data: Record<string, any>): Record<string, any>;
     invalidate(): void;
 }
@@ -352,11 +363,16 @@ export interface PluginConfigFile {
  * 配置目录：一个插件独占 `config/<id>/`，目录下每个 yaml 是一份独立配置。
  *
  * 文件名只允许字母、数字、`_`、`-`、`.`。
+ * 经 `super({ configs })` 声明过的目标文件会与包内默认配置分层合并。
  */
 export interface PluginConfig {
     readonly dir: string;
     file(name: string): PluginConfigFile;
     all(name: string): Record<string, any>;
+    /** 只读用户文件本身，不含默认值 */
+    raw(name: string): Record<string, any>;
+    /** 包内默认值；未声明时为 `{}` */
+    defaults(name: string): Record<string, any>;
     get<T = unknown>(name: string, field?: string, fallback?: T): T;
     set(name: string, field: string, value: unknown): Record<string, any>;
     setMany(name: string, patch: Record<string, any>): Record<string, any>;

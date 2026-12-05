@@ -20,7 +20,7 @@ import { PATHS } from '../../src/shared/paths.js';
 import { logger } from '../../src/shared/logger/logger.js';
 import { ShotiumError } from '../../src/shared/errors.js';
 import { RuleTable } from './rules.js';
-import { deployDefaults, PluginConfig, validateConfigDeclarations } from './configs.js';
+import { deployDefaults, PluginConfig, validateConfigDeclarations } from './config/index.js';
 import { applyPlugin, declarationsOf } from './declarations.js';
 import { runAppHooks } from '../plugin.js';
 import { WorkerStorage } from './storage.js';
@@ -471,13 +471,17 @@ export function createRuntime(io) {
 
         // 铺地：包内默认配置 → config/<id>/（已存在则跳过）
         if (configDir) {
-            deployDefaults({
+            const deployed = deployDefaults({
                 pluginDir: payload.pluginDir ?? '',
                 configDir,
                 configs: declarations.flat(),
                 logger,
             });
-            configs = new PluginConfig({ dir: configDir });
+            // 默认文件路径以绝对路径交给 PluginConfig，读取时按层合并
+            configs = new PluginConfig({
+                dir: configDir,
+                defaults: Object.fromEntries(deployed.sources),
+            });
         }
 
         // 先全部挂 ctx 并注册触发源，再统一跑模块钩子与类钩子

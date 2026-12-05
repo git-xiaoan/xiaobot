@@ -4,7 +4,7 @@ import { mkdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { makePluginTempDir } from '../helpers/temp-dir.js';
 import { PluginManager } from '../../src/core/plugin/manager.js';
-import { PluginConfig } from '../../sdk/runtime/configs.js';
+import { PluginConfig } from '../../sdk/runtime/config/index.js';
 import { EventBus } from '../../src/event/bus.js';
 import { AccountManager } from '../../src/core/account/manager.js';
 import { AccountStatus } from '../../src/core/account/status.js';

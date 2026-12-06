@@ -80,6 +80,8 @@ for (const account of this.accounts()) {
 }
 ```
 
+> 事件路径上判主人用 `e.isOwner()`（见 `event.md`），不要在插件里自己比对 `owners`。
+
 ## 主动推送的正确姿势
 
 不要在定时任务里按平台随便挑账号，也不要静默换号：

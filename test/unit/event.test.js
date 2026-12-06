@@ -177,3 +177,56 @@ test('没有会话标识的事件 replyTarget 为 null，reply 不调 bot', asyn
     assert.equal(response.status, 'failed');
     assert.equal(response.retcode, 10001);
 });
+
+// ── 主人判定 ────────────────────────────────────────────────
+
+test('isOwner：缺省判定当前发送者', () => {
+    const e = new Event({
+        event: { type: 'message', detail_type: 'group', self: SELF, group_id: '1', user_id: '20001' },
+        bot: makeBot(),
+        account: { id: 'a', owners: ['20001'] },
+    });
+    assert.equal(e.isOwner(), true);
+});
+
+test('isOwner：可判定指定用户，按字符串比较', () => {
+    const e = new Event({
+        event: { type: 'message', detail_type: 'group', self: SELF, group_id: '1', user_id: '20001' },
+        bot: makeBot(),
+        account: { id: 'a', owners: [20002] },
+    });
+    assert.equal(e.isOwner(20002), true);
+    assert.equal(e.isOwner('20001'), false);
+});
+
+test('isOwner：名单为空或没有账号时判否', () => {
+    const empty = new Event({
+        event: { type: 'message', self: SELF, user_id: '20001' },
+        bot: makeBot(),
+        account: { id: 'a', owners: [] },
+    });
+    assert.equal(empty.isOwner(), false);
+
+    const none = new Event({ event: { type: 'message', self: SELF, user_id: '20001' }, bot: makeBot() });
+    assert.equal(none.isOwner(), false);
+});
+
+test('isOwner：用户 ID 为空或空串 owner 不会误判', () => {
+    const e = new Event({
+        event: { type: 'message', self: SELF },
+        bot: makeBot(),
+        account: { id: 'a', owners: [''] },
+    });
+    assert.equal(e.isOwner(), false, '没有 userId 时判否');
+    assert.equal(e.isOwner(''), false, '空串不匹空串 owner');
+    assert.equal(e.isOwner(null), false);
+});
+
+test('isOwner：account 带 isOwner() 时以它为准（主进程 Account）', () => {
+    const e = new Event({
+        event: { type: 'message', self: SELF, user_id: '20001' },
+        bot: makeBot(),
+        account: { id: 'a', owners: [], isOwner: (id) => id === '20001' },
+    });
+    assert.equal(e.isOwner(), true);
+});

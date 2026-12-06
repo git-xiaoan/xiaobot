@@ -88,7 +88,7 @@ export interface AccountSnapshot {
     features: Record<string, unknown>;
     /** `qps` / `min_interval`，未配置时为空对象 */
     limits: Record<string, number>;
-    /** 能触发内核指令的 user_id */
+    /** 能触发内核指令的 user_id；事件路径上判主人用 `e.isOwner()` */
     owners: string[];
     /** 最近一次状态变更时间（毫秒） */
     updatedAt: number;
@@ -251,6 +251,13 @@ export interface Event {
      * 平台或用户 ID 不合规范时返回 `null`。
      */
     readonly privateKey: string | null;
+    /**
+     * 发送者是否为该机器人账号的主人
+     *
+     * 主人名单跟着账号走（`config/accounts.yaml` 的 `owner`），与内核指令判定同口径。
+     * `userId` 缺省取本条事件的发送者。
+     */
+    isOwner(userId?: string | number | null): boolean;
     readonly groupId: string | null;
     readonly channelId: string | null;
     readonly guildId: string | null;

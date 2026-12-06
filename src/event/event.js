@@ -74,6 +74,27 @@ export class Event {
     }
 
     /**
+     * 发送者是否为「收到这条消息的机器人账号」的主人
+     *
+     * 主人名单跟着账号走（`config/accounts.yaml` 的 `owner`）：A、B 两个账号
+     * 各有各的名单，互不影响。判定口径与内核指令一致。
+     *
+     * `account` 两种形态：内核指令传真实 `Account`（带 `isOwner()`），插件线程
+     * 传 `toJSON()` 快照（只有 `owners` 数组），因此两条路径都要判。
+     *
+     * @param {string | number | null} [userId] 缺省取本条事件的发送者
+     * @returns {boolean}
+     */
+    isOwner(userId = this.userId) {
+        if (userId === null || userId === undefined) return false;
+        const account = this.account;
+        if (typeof account?.isOwner === 'function') return account.isOwner(userId) === true;
+        const owners = Array.isArray(account?.owners) ? account.owners : [];
+        const id = String(userId);
+        return id !== '' && owners.some((owner) => String(owner) === id);
+    }
+
+    /**
      * 本事件用户的私聊会话标识（`private-<平台>-<用户ID>`）
      *
      * 等价于 `Session.privateOf(e.self.platform, e.userId)`。

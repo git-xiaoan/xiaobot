@@ -8,7 +8,7 @@ import { PluginManager } from '../../src/core/plugin/manager.js';
 import { EventBus } from '../../src/event/bus.js';
 import { AccountManager } from '../../src/core/account/manager.js';
 import { CONFIG_DIR, DATA_DIR } from '../../src/shared/paths.js';
-import { removePluginData, removePluginStorage, removeTimerData } from '../helpers/plugin-data.js';
+import { removePluginData, removePluginStorage } from '../helpers/plugin-data.js';
 
 /**
  * 定时任务回调的解析范围
@@ -94,7 +94,6 @@ export default [Alpha, Beta];
     t.after(async () => {
         await removePluginData(id);
         await removePluginStorage(id);
-        await removeTimerData(id);
     });
 
     const manager = makeManager(dir);
@@ -127,7 +126,6 @@ export default [Alpha, Beta];
     t.after(async () => {
         await removePluginData(id);
         await removePluginStorage(id);
-        await removeTimerData(id);
     });
 
     const manager = makeManager(dir);
@@ -169,7 +167,6 @@ export default [Alpha, Beta];
     t.after(async () => {
         await removePluginData(id);
         await removePluginStorage(id);
-        await removeTimerData(id);
     });
 
     const manager = makeManager(dir);
@@ -211,7 +208,6 @@ export default [Alpha, Beta];
     t.after(async () => {
         await removePluginData(id);
         await removePluginStorage(id);
-        await removeTimerData(id);
     });
 
     const manager = makeManager(dir);
@@ -232,8 +228,8 @@ class Alpha extends Plugin {
     constructor() { super({ title: 'Alpha' }); }
     async onStart() {
         // 只声明一次，之后靠磁盘还原
-        if (!this.ctx.storage.get('declared')) {
-            this.ctx.storage.set('declared', true);
+        if (!this.ctx.storage.file('state').read().declared) {
+            this.ctx.storage.file('state').update((s) => ({ ...s, declared: true }));
             this.timers.interval('beat', 20, 'tick', { label: '节拍' });
         }
     }
@@ -251,10 +247,9 @@ export default [Alpha, Beta];
     t.after(async () => {
         await removePluginData(id);
         await removePluginStorage(id);
-        await removeTimerData(id);
     });
 
-    const timerFile = path.join(DATA_DIR, 'timers', `${id}.json`);
+    const timerFile = path.join(DATA_DIR, id, 'timers.json');
 
     // 第一次：声明并落盘
     const first = makeManager(dir);

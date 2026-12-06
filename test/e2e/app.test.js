@@ -8,11 +8,11 @@ import { normalize } from '../../src/core/config/schema.js';
 import { logmanager } from '../../src/shared/logger/manager.js';
 import { logger } from '../../src/shared/logger/logger.js';
 import { waitFor } from '../helpers/adapter-harness.js';
-import { removeTimerData, removePluginStorage } from '../helpers/plugin-data.js';
+import { removePluginStorage } from '../helpers/plugin-data.js';
 
 // E2E 会实际启动 example 插件，其存储与定时任务落在 data/ 下，跑前跑后都清掉
 test.before(() => removePluginStorage('example'));
-test.after(() => removeTimerData('example'));
+test.after(() => removePluginStorage('example'));
 
 /**
  * 插件数据目录是硬编码常量（`config/<插件ID>/`），App 不接受覆盖。

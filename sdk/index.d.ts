@@ -25,7 +25,7 @@ export interface Paths {
     readonly defaultsDir: string;
     /** `<root>/config/`，用户配置层；插件数据在 `<此目录>/<插件ID>/` */
     readonly configDir: string;
-    /** `<root>/data/`，存储与账号状态 */
+    /** `<root>/data/`，插件数据与账号状态；插件数据在 `<此目录>/<插件ID>/` */
     readonly dataDir: string;
     /** `<root>/data/logs/` */
     readonly logsDir: string;
@@ -291,50 +291,99 @@ export interface Event {
     getGroupMember(groupId: string | number, userId: string | number): Promise<unknown>;
 }
 
-// ── 存储 ─────────────────────────────────────────────────────
-
 /**
- * 键值存储
+ * 单个 JSON 数据文件句柄
  *
- * SDK 附加模块：自己落盘到 `data/storage/<插件ID>.json`，框架不参与。
- * 读取同步（本地缓存）；写入同步更新缓存并原子落盘（`.tmp` + rename）。
+ * 文件落在插件数据目录 `data/<插件ID>/<name>.json`，各自独立：
+ * 改一个文件不会重写其它文件，人工排查时也能按文件定位。
  *
- * 键名里的 `:` 是命名空间分隔符：`namespaceOf('x')` 的键形如 `x:y`，
- * `keys()` 只返回本层，不回显更深一层（`x:y:z`）；根命名空间同理不包含任何 `:`。
+ * 写入自带三条保证：
+ * - **原子落盘**：先写 `.tmp` 再 rename，中断不会留下半个 JSON；
+ * - **损坏保护**：解析失败时拒绝覆盖，原文件保留供人工排查（`corrupted` 为 `true`）；
+ * - **快照隔离**：`read()` 返回副本，改它不影响存储；`write()` 存副本，
+ *   写完再改原对象也不会让内存与磁盘分叉。
  */
-export interface Storage {
-    get<T = unknown>(key: string, fallback?: T): T;
-    set<T = unknown>(key: string, value: T): T;
-    has(key: string): boolean;
-    delete(key: string): boolean;
-    /** 本层命名空间的键（不含更深一层的键） */
-    keys(): string[];
-    /** 清空本层命名空间，一次性落盘 */
-    clear(): void;
-    /** 读改写；`updater` 必须是同步函数，返回 `undefined` 视为删除 */
-    update<T = unknown>(key: string, updater: (value: T) => T, fallback?: T): T;
-    /**
-     * 批量写入：区间内只落盘一次
-     *
-     * 区间内仍立即对读可见；`fn` 抛错时已写的键保留（与逐条 `set` 一致）。
-     */
-    batch<T>(fn: () => T): T;
-    /**
-     * 重新从磁盘加载，丢弃内存缓存
-     *
-     * 存储只在启动时读一次，运行期人工修改/删除文件不会生效。
-     * 需要接受外部改动时（重置数据、手工修复）主动调用。
-     * 不能在 `batch()` 区间内调用（会连批内未落盘的写入一起丢掉）。
-     * @returns `true` 加载成功；`false` 磁盘内容有问题（已进入保护状态）
-     */
-    reload(): boolean;
-    /** 是否有尚未成功落盘的改动（写盘失败时为 true，下次写入会重试） */
+export interface StorageFile {
+    /** 文件名（不含目录与扩展名） */
+    readonly name: string;
+    /** 文件绝对路径 */
+    readonly file: string;
+    /** 文件是否已存在 */
+    exists(): boolean;
+    /** 是否有尚未成功落盘的改动 */
     readonly dirty: boolean;
     /** 磁盘内容是否已损坏（损坏期间写入只进内存、不落盘） */
     readonly corrupted: boolean;
-    namespaceOf(child: string): Storage;
+
+    /**
+     * 读取整份内容；文件不存在时返回 `fallback`
+     *
+     * 返回的是副本。
+     *
+     * ```js
+     * const accounts = storage.file('accounts').read({});
+     * ```
+     */
+    read<T = Record<string, any>>(fallback?: T): T;
+
+    /** 覆盖整份内容；不可 JSON 化的值直接抛 `TypeError` */
+    write<T>(value: T): T;
+
+    /**
+     * 读改写
+     *
+     * `updater` 必须是同步函数（异步读改写不原子）；返回 `undefined` 视为删除文件。
+     * 返回值与 `read()` 一样是副本。
+     */
+    update<T = Record<string, any>>(updater: (value: T) => T, fallback?: T): T;
+
+    /**
+     * 删除文件（不存在时无操作）
+     *
+     * 删除失败时缓存保持不变，下次 `read()` 仍是磁盘上的旧内容。
+     */
+    remove(): void;
+    /** 丢弃内存缓存，下次读取重新解析（未落盘的改动会丢失并告警） */
+    invalidate(): void;
 }
 
+/**
+ * 插件数据目录
+ *
+ * 管理 `data/<插件ID>/` 下的 JSON 文件与子目录，由框架在 `setup` 阶段创建。
+ * 插件 ID 为空时目录为 `null`，此时 `file()` / `dirOf()` 抛错。
+ *
+ * ```js
+ * this.ctx.storage.file('accounts').read()     // data/<id>/accounts.json
+ * this.ctx.storage.file('stats').write({ ok: 1 })
+ * this.ctx.storage.dirOf('logs')               // data/<id>/logs/（已创建）
+ * this.ctx.dataDir                             // data/<id>/ 绝对路径
+ * ```
+ */
+export interface Storage {
+    /** 数据目录绝对路径；不可用时为 `null` */
+    readonly path: string | null;
+    /** 数据目录是否可用 */
+    readonly available: boolean;
+
+    /**
+     * 取一个 JSON 文件句柄（句柄本身不建文件，首次写入时才落盘）
+     *
+     * 名字规则见 [storage.md](../../docs/sdk/storage.md)：`.json` 后缀可省，
+     * 首尾空白与尾随的点剪掉；归一后为空或含路径分隔符时抛 `PluginError`。
+     */
+    file(name: string): StorageFile;
+
+    /**
+     * 取子目录（不存在则创建，创建失败抛错），返回绝对路径
+     *
+     * 用于日志、二进制、引擎安装等非 JSON 数据。名字规则与 `file()` 相同。
+     */
+    dirOf(name: string): string;
+
+    /** 数据目录下已有的 JSON 文件名（不含扩展名；`.json.tmp` 不算） */
+    names(): string[];
+}
 // ── 图片渲染（shotium） ─────────────────────────────────────
 
 export interface RenderOptions {
@@ -460,7 +509,7 @@ export const logger: Logger;
  *
  * ```js
  * import { pluginContext } from 'xiaobot/sdk';
- * const space = () => pluginContext().storage.namespaceOf('prefs');
+ * const prefs = pluginContext().storage.file('prefs');
  * ```
  *
  * 只能在 `onLoad` 之后调用（模块加载期、构造函数里上下文还没挂上）。
@@ -743,14 +792,16 @@ export interface PluginContext {
     /** 热重载闸门：新实例 setup 期间为 false */
     readonly enabled: boolean;
 
-    /** 插件数据目录 `config/<id>/`，首次启动自动创建 */
+    /** 插件配置目录 `config/<id>/`，首次启动自动创建 */
     readonly configDir: string | null;
+    /** 插件数据目录 `data/<id>/`，框架已创建；与 `storage.path` 相同 */
+    readonly dataDir: string | null;
     /** 多文件配置读写 */
     readonly configs: PluginConfig | null;
     /** 全局路径常量（只读），与 SDK 的 `paths` 导出是同一个对象 */
     readonly paths: Paths;
 
-    /** 键值存储，命名空间已按插件隔离 */
+    /** 插件数据目录：管理 `data/<id>/` 下的 JSON 文件与子目录 */
     readonly storage: Storage;
     /** 定时器（interval / timeout / cron），随插件停用自动取消 */
     readonly timers: Timers;
@@ -851,8 +902,10 @@ export class Plugin {
 
     readonly title: string;
     readonly dsc: string;
-    /** 插件数据目录 `config/<id>/` */
+    /** 插件配置目录 `config/<id>/` */
     readonly configDir: string | null;
+    /** 插件数据目录 `data/<id>/`，框架已创建 */
+    readonly dataDir: string | null;
     readonly configs: PluginConfig | null;
     readonly paths: Paths;
     readonly logger: Logger;

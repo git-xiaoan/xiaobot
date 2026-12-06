@@ -23,7 +23,7 @@ import { RuleTable } from './rules.js';
 import { deployDefaults, PluginConfig, validateConfigDeclarations } from './config/index.js';
 import { applyPlugin, declarationsOf } from './declarations.js';
 import { runAppHooks } from '../plugin.js';
-import { WorkerStorage } from './storage.js';
+import { PluginStorage } from './storage.js';
 import { Timers } from './timers/index.js';
 import { ChildProcesses } from './child-processes.js';
 
@@ -168,12 +168,7 @@ export function createRuntime(io) {
 
     // ── 存储（SDK 附加模块，自己落盘） ────────────────
 
-    let storage = new WorkerStorage();
-
-    /** 插件私有数据文件：`data/<kind>/<pluginId>.json` */
-    function dataFileOf(kind) {
-        return pluginId ? join(PATHS.dataDir, kind, `${pluginId}.json`) : null;
-    }
+    let storage = new PluginStorage();
 
     // ── 定时器 ──────────────────────────────────────────────
     // 本地创建、本地触发；定义落盘，暂停与重启后可还原
@@ -399,6 +394,16 @@ export function createRuntime(io) {
             return configDir;
         },
 
+        /**
+         * 插件数据目录 `data/<插件ID>/`
+         *
+         * 与 `ctx.storage.path` 是同一个目录，框架已创建。
+         * 需要写非 JSON 的数据（二进制、引擎、日志）时用它拼路径。
+         */
+        get dataDir() {
+            return storage.path;
+        },
+
         get configs() {
             return configs;
         },
@@ -506,8 +511,11 @@ export function createRuntime(io) {
         accountsSnapshot = payload.accounts ?? [];
 
         // 存储与定时任务的落盘位置由 SDK 自己算，框架不下发
-        storage.configure({ file: dataFileOf('storage') });
-        timers.configure({ file: dataFileOf('timers') });
+        // 插件数据目录：`data/<插件ID>/`，存储、定时定义与插件自己写的文件都在这里
+        storage.configure({ dir: pluginId ? join(PATHS.dataDir, pluginId) : null });
+        // 定时定义就是数据目录里的 timers.json：交给 TimerStore 自己读写（结构与
+        // StorageFile 的「整份覆盖」不同），这里只把路径告诉它
+        timers.configure({ file: storage.available ? storage.file('timers').file : null });
 
         // 各实例的 configs 声明并集，先校验再部署
         const declarations = plugins.map((item) => item?.spec?.configs ?? []);

@@ -112,6 +112,8 @@ import { Plugin, seg } from 'xiaobot/sdk';
 - `seg`：构造 OneBot v12 消息段；
 - `ctx`：使用存储、定时任务、跨插件服务等能力。
 
+完整说明见 [docs/sdk/README.md](docs/sdk/README.md)。
+
 ### 插件模板
 
 最小插件结构：
@@ -153,4 +155,4 @@ export default class Hello extends Plugin {
 }
 ```
 
-复杂插件可以把功能拆成多个 `apps/*.js` 模块，在插件入口通过 `apps` 引入。可参考 [plugins/example/index.js](plugins/example/index.js) 和 [sdk/README.md](sdk/README.md)。
+复杂插件可以把功能拆成多个 `apps/*.js` 模块，在插件入口通过 `apps` 引入。可参考 [plugins/example/index.js](plugins/example/index.js) 和 [docs/sdk/README.md](docs/sdk/README.md)。

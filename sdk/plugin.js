@@ -129,6 +129,21 @@ export class Plugin {
     }
 
     /**
+     * 插件数据目录 `data/<插件ID>/`，框架已创建
+     *
+     * 插件自己写的数据文件都在这里。取 JSON 文件句柄用 `this.ctx.storage.file(name)`，
+     * 需要二进制/引擎之类用 `this.ctx.storage.dirOf(name)` 拿子目录。
+     *
+     * ```js
+     * const accounts = this.ctx.storage.file('accounts');
+     * accounts.read();
+     * ```
+     */
+    get dataDir() {
+        return this.ctx?.dataDir ?? null;
+    }
+
+    /**
      * 插件配置读写：`this.configs.get('api', 'url.type')`
      *
      * 一个文件一份配置；默认值由 `super({ configs })` 声明，

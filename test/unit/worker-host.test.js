@@ -33,7 +33,7 @@ export default class WorkerFixture extends Plugin {
     }
 
     async onLoad() {
-        this.ctx.storage.set('booted', 'yes');
+        this.ctx.storage.file('state').update((s) => ({ ...s, booted: 'yes' }));
     }
 
     async onStart() {
@@ -216,7 +216,7 @@ test('插件存储由 SDK 自己落盘', async (t) => {
 
     await waitFor(() => readPluginStorage('wh-fixture').booted === 'yes', {
         timeout: 5000,
-        message: '存储未写入 data/storage',
+        message: '存储未写入 data/wh-fixture/state.json',
     });
 });
 

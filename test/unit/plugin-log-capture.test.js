@@ -49,7 +49,7 @@ export default class LogFixture extends Plugin {
         console.error('via-console-error');
         process.stdout.write('via-stdout-write\\n');
         process.stderr.write('via-stderr-write\\n');
-        this.ctx.storage.set('done', true);
+        this.ctx.storage.file('state').update((s) => ({ ...s, done: true }));
     }
 }
 `;

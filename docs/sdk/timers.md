@@ -87,7 +87,7 @@ this.timers.cron('daily', '5 0 * * *', 'runDaily', { label: '每日签到', catc
 
 ## 持久化与还原
 
-定义落盘到 `data/timers/<插件ID>.json`：
+定义落盘到插件数据目录的 `data/<插件ID>/timers.json`：
 
 ```json
 {

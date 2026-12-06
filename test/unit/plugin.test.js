@@ -8,7 +8,7 @@ import { PluginManager } from '../../src/core/plugin/manager.js';
 import { EventBus } from '../../src/event/bus.js';
 import { AccountManager } from '../../src/core/account/manager.js';
 import { CONFIG_DIR, DATA_DIR } from '../../src/shared/paths.js';
-import { removePluginData, removeTimerData, removePluginStorage, readPluginStorage } from '../helpers/plugin-data.js';
+import { removePluginData, removePluginStorage, readPluginStorage } from '../helpers/plugin-data.js';
 import { waitFor } from '../helpers/adapter-harness.js';
 
 /** 本轮创建的临时目录，文件结束时统一清理 */
@@ -19,7 +19,6 @@ const IDS = ['t-fixture', 't-multi', 't-provider', 't-consumer', 't-pausable', '
 
 test.before(async () => {
     await removePluginStorage(...IDS);
-    await removeTimerData(...IDS);
 });
 
 const PLUGIN_SOURCE = `
@@ -34,10 +33,10 @@ export default class Fixture extends Plugin {
     }
 
     async onLoad() {
-        this.ctx.storage.set('booted', true);
+        this.ctx.storage.file('state').update((s) => ({ ...s, booted: true }));
         this.ctx.provide('service:t-fixture', { ping: () => 'pong' });
         this.ctx.effect(() => () => {
-            this.ctx.storage.set('cleaned', true);
+            this.ctx.storage.file('state').update((s) => ({ ...s, cleaned: true }));
         });
     }
 
@@ -308,7 +307,9 @@ export default class Pausable extends Plugin {
         this.ctx.provide('service:pausable', { ping: () => 'pong' });
     }
     async count() {
-        this.ctx.storage.set('handled', (this.ctx.storage.get('handled') ?? 0) + 1);
+        this.ctx.storage
+            .file('state')
+            .update((s) => ({ ...s, handled: (s.handled ?? 0) + 1 }));
     }
 }
 `
@@ -409,7 +410,9 @@ export default class Consumer extends Plugin {
     }
     async onLoad() {
         const svc = await this.ctx.service('service:echo');
-        this.ctx.storage.set('echoed', await svc.echo('hi'));
+        // update 的回调必须同步：先 await 出结果，再写入
+        const echoed = await svc.echo('hi');
+        this.ctx.storage.file('state').update((s) => ({ ...s, echoed }));
     }
 }
 `
@@ -489,7 +492,6 @@ export default class PauseHook extends Plugin {
     });
 
     const traceFile = path.join(CONFIG_DIR, 't-pausehook', 'trace.log');
-    t.after(() => removeTimerData('t-pausehook'));
     const readTrace = async () => {
         try {
             return (await readFile(traceFile, 'utf8')).split('\n').filter(Boolean);
@@ -614,8 +616,8 @@ export default class TimerFile extends Plugin {
     }
     async onStart() {
         // 只声明一次：之后的启动不再注册，靠磁盘定义还原
-        if (!this.ctx.storage.get('declared')) {
-            this.ctx.storage.set('declared', true);
+        if (!this.ctx.storage.file('state').read().declared) {
+            this.ctx.storage.file('state').update((s) => ({ ...s, declared: true }));
             this.timers.interval('tick', 20, 'tick', { label: '节拍' });
         }
     }
@@ -639,8 +641,7 @@ export default class TimerFile extends Plugin {
         await rm(dir, { recursive: true, force: true });
     });
 
-    const file = path.join(DATA_DIR, 'timers', 't-timerfile.json');
-    t.after(() => removeTimerData('t-timerfile'));
+    const file = path.join(DATA_DIR, 't-timerfile', 'timers.json');
     const tickFile = path.join(CONFIG_DIR, 't-timerfile', 'tick.log');
     const ticks = async () => {
         try {
@@ -698,7 +699,7 @@ class Alpha extends Plugin {
         super({ title: '甲', rule: [{ reg: '^#a$', fnc: 'onA' }], provides: ['service:a'] });
     }
     async onLoad() {
-        this.ctx.storage.set('alpha', true);
+        this.ctx.storage.file('state').update((s) => ({ ...s, alpha: true }));
     }
     async onA(e) {
         await e.reply('a');
@@ -710,7 +711,7 @@ class Beta extends Plugin {
         super({ title: '乙', rule: [{ reg: '^#b$', fnc: 'onB' }], provides: ['service:b'] });
     }
     async onLoad() {
-        this.ctx.storage.set('beta', true);
+        this.ctx.storage.file('state').update((s) => ({ ...s, beta: true }));
     }
     async onB(e) {
         await e.reply('b');
@@ -878,5 +879,4 @@ test.after(async () => {
     // 插件数据目录是硬编码常量，测试用唯一 ID 隔离，跑完自己删
     await removePluginData(...IDS);
     await removePluginStorage(...IDS);
-    await removeTimerData(...IDS);
 });

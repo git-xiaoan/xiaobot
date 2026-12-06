@@ -721,15 +721,15 @@ export default class Fixture extends Plugin {
     async onStart() {
         try {
             await this.bot().call('plugin.list');
-            this.ctx.storage.set('list', 'ok');
+            this.ctx.storage.file('state').update((s) => ({ ...s, list: 'ok' }));
         } catch {
-            this.ctx.storage.set('list', 'failed');
+            this.ctx.storage.file('state').update((s) => ({ ...s, list: 'failed' }));
         }
         try {
             await this.bot().call('plugin.disable', { id: 'api-fixture' });
-            this.ctx.storage.set('manage', 'ok');
+            this.ctx.storage.file('state').update((s) => ({ ...s, manage: 'ok' }));
         } catch {
-            this.ctx.storage.set('manage', 'failed');
+            this.ctx.storage.file('state').update((s) => ({ ...s, manage: 'failed' }));
         }
     }
 }

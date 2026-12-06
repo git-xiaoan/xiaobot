@@ -45,7 +45,7 @@ export default class Painter extends Plugin {
     }
 
     async onLoad() {
-        const runs = this.ctx.storage.get('runs', []);
+        const runs = this.ctx.storage.file('state').read({ runs: [] }).runs;
 
         const html = await this.render.html('<div style="width:40px;height:40px;background:#123"></div>', {
             width: 40,
@@ -64,7 +64,7 @@ export default class Painter extends Plugin {
             runs.push({ kind: 'missing', name: error.name, isError: error instanceof Error });
         }
 
-        this.ctx.storage.set('runs', runs);
+        this.ctx.storage.file('state').update((s) => ({ ...s, runs: runs }));
     }
 }
 `;

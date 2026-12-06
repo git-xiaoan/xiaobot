@@ -49,20 +49,18 @@ export default class Hello extends Plugin {
 
 | 能力 | 入口 | 文档 |
 | --- | --- | --- |
-| 插件声明与模块 | `super({ ... })` / `apps` / `loadModules` | [plugin.md](../docs/sdk/plugin.md) |
-| 规则与分发 | `rule` / `rules` / `priority` | [rules.md](../docs/sdk/rules.md) |
-| 生命周期与资源 | `onLoad` … `onStop` / `effect` / `spawn` | [lifecycle.md](../docs/sdk/lifecycle.md) |
-| 事件与会话 | `e` / `e.session` / `e.privateKey` / `Session` | [event.md](../docs/sdk/event.md) |
-| 机器人与动作 | `this.bot()` / `this.accounts()` | [bot.md](../docs/sdk/bot.md) |
-| 消息段与日志 | `seg` / `logger` | [message.md](../docs/sdk/message.md) |
-| 无 `this` 处取上下文 | `pluginContext()` | [plugin.md](../docs/sdk/plugin.md) |
-| 配置 | `this.configs` | [config.md](../docs/sdk/config.md) |
-| 存储与服务 | `this.ctx.storage` / `provide` / `service` / `paths` | [storage.md](../docs/sdk/storage.md) |
-| 定时任务 | `this.timers` | [timers.md](../docs/sdk/timers.md) |
-| 图片渲染 | `this.render` | [render.md](../docs/sdk/render.md) |
-| 公开导出清单 | `xiaobot/sdk` | [exports.md](../docs/sdk/exports.md) |
-
-> 模块文档在仓库根 `docs/sdk/` 下。
+| 插件声明与模块 | `super({ ... })` / `apps` / `loadModules` | [plugin.md](./plugin.md) |
+| 规则与分发 | `rule` / `rules` / `priority` | [rules.md](./rules.md) |
+| 生命周期与资源 | `onLoad` … `onStop` / `effect` / `spawn` | [lifecycle.md](./lifecycle.md) |
+| 事件与会话 | `e` / `e.session` / `e.privateKey` / `Session` | [event.md](./event.md) |
+| 机器人与动作 | `this.bot()` / `this.accounts()` | [bot.md](./bot.md) |
+| 消息段与日志 | `seg` / `logger` | [message.md](./message.md) |
+| 无 `this` 处取上下文 | `pluginContext()` | [plugin.md](./plugin.md) |
+| 配置 | `this.configs` | [config.md](./config.md) |
+| 数据目录与服务 | `this.ctx.storage` / `this.ctx.dataDir` / `provide` / `service` / `paths` | [storage.md](./storage.md) |
+| 定时任务 | `this.timers` | [timers.md](./timers.md) |
+| 图片渲染 | `this.render` | [render.md](./render.md) |
+| 公开导出清单 | `xiaobot/sdk` | [exports.md](./exports.md) |
 
 ## 能力全景
 
@@ -76,7 +74,7 @@ graph LR
     P --> B[Bot / 账号]
 
     P --> C[配置 this.configs]
-    P --> S[存储 this.ctx.storage]
+    P --> S[数据 this.ctx.storage]
     P --> T[定时器 this.timers]
     P --> V[渲染 this.render]
     P --> X[子进程 this.spawn]
@@ -119,14 +117,15 @@ export default class Demo extends Plugin {
     // 规则处理器：配置 + 存储 + 渲染
     async status(e) {
         const prefix = this.configs.get('settings', 'replyPrefix', '');
-        const count = this.ctx.storage.update('hits', (n) => (n ?? 0) + 1, 0);
+        const stats = this.ctx.storage.file('stats');
+        const { hits } = stats.update((s) => ({ ...s, hits: (s.hits ?? 0) + 1 }));
 
         try {
-            const png = await this.render.template('html/status', { prefix, count });
+            const png = await this.render.template('html/status', { prefix, hits });
             await e.reply(seg.image(`base64://${png.toString('base64')}`));
         } catch (err) {
             this.log.error(`渲染失败: ${err.message}`);
-            await e.reply(`${prefix} 已调用 ${count} 次`);
+            await e.reply(`${prefix} 已调用 ${hits} 次`);
         }
     }
 
@@ -157,12 +156,12 @@ export default class Demo extends Plugin {
 
 ## 阅读建议
 
-- **第一次写插件**：先读 [plugin.md](../docs/sdk/plugin.md)，再按需查具体模块；
-- **要发消息**：[event.md](../docs/sdk/event.md) + [bot.md](../docs/sdk/bot.md)；
-- **要出图**：[render.md](../docs/sdk/render.md)；
-- **要定时推送**：[timers.md](../docs/sdk/timers.md) + [bot.md](../docs/sdk/bot.md) 的「主动推送的正确姿势」；
-- **不知道某个能力叫什么**：[exports.md](../docs/sdk/exports.md) 有完整清单与索引。
+- **第一次写插件**：先读 [plugin.md](./plugin.md)，再按需查具体模块；
+- **要发消息**：[event.md](./event.md) + [bot.md](./bot.md)；
+- **要出图**：[render.md](./render.md)；
+- **要定时推送**：[timers.md](./timers.md) + [bot.md](./bot.md) 的「主动推送的正确姿势」；
+- **不知道某个能力叫什么**：[exports.md](./exports.md) 有完整清单与索引。
 
 ## 相关文档
 
-仓库根 `docs/` 下还有框架侧说明：`architecture.md`（整体架构）、`adapter.md`（适配器开发）、`account.md`（账号与连接）、`plugin.md`（插件装载与沙箱）。
+仓库根 `docs/` 下还有框架侧说明：[architecture.md](../architecture.md)（整体架构）、[adapter.md](../adapter.md)（适配器开发）、[account.md](../account.md)（账号与连接）、[plugin.md](../plugin.md)（插件装载与沙箱）。

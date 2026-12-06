@@ -158,10 +158,16 @@ export default class Example extends Plugin {
 // src/storage/game-prefs.js
 import { pluginContext } from 'xiaobot/sdk';
 
-const space = () => pluginContext().storage.namespaceOf('game-prefs');
+/** 取句柄不读盘；文件不存在时 `read({})` 给空表 */
+const prefs = () => pluginContext().storage.file('game-prefs');
 
 export function getPrefs(id) {
-    return space().get(id, null);
+    return prefs().read({})[id] ?? null;
+}
+
+export function setPrefs(id, value) {
+    // 读改写一次完成；整份文件一次落盘，不要逐条 write
+    prefs().update((all) => ({ ...all, [id]: value }));
 }
 ```
 

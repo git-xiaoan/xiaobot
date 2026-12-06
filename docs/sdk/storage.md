@@ -1,213 +1,158 @@
-# 存储、服务与路径
+# 数据目录、存储、服务与路径
 
-## 键值存储 `this.ctx.storage`
+## 插件数据目录 `data/<插件ID>/`
+
+框架在插件启动时创建好这个目录。插件的数据都在这里，**不写在别处**。
 
 ```js
-this.ctx.storage.set('count', 1);
-const count = this.ctx.storage.get('count', 0);
-this.ctx.storage.update('count', (value) => value + 1, 0);
-this.ctx.storage.delete('count');
+this.ctx.dataDir;              // data/<插件ID>/ 绝对路径
+this.dataDir;                  // 同上（Plugin 实例上的门面）
+this.ctx.storage.path;         // 同一个目录
+```
+
+目录内容由插件自己组织：
+
+```text
+data/checkin-plugin/
+├── accounts.json       ← 账号表
+├── stats.json          ← 统计
+├── results.json        ← 最近一次结果
+├── timers.json         ← 定时任务（框架 SDK 管，插件别写）
+├── logs/               ← 子目录
+├── engine/             ← 引擎安装目录
+└── runtime/            ← 运行期临时文件
+```
+
+## JSON 文件：`ctx.storage.file(name)`
+
+需要持久化的结构化数据，一个文件一个用途：
+
+```js
+const accounts = this.ctx.storage.file('accounts');   // data/<id>/accounts.json
+
+accounts.read({});                          // 读取，不存在时返回 {}（或指定兜底）
+accounts.write({ u1: { ltuid: '1' } });     // 覆盖整份
+accounts.update((s) => ({ ...s, u2: {} })); // 读改写
+accounts.remove();                          // 删除文件
+accounts.exists();                          // 文件是否存在
 ```
 
 | 方法 | 说明 |
 | --- | --- |
-| `get(key, fallback?)` | 读取，不存在返回 `fallback` |
-| `set(key, value)` | 写入并同步落盘 |
-| `has(key)` | 是否存在 |
-| `delete(key)` | 删除 |
-| `keys()` | 当前命名空间下的键 |
-| `clear()` | 清空当前命名空间 |
-| `update(key, updater, fallback?)` | 读改写（`updater` 必须同步） |
-| `batch(fn)` | 批量写入，区间内只落盘一次 |
-| `reload()` | 重新从磁盘加载，丢弃内存缓存 |
-| `dirty` / `corrupted` | 只读：是否有未落盘改动 / 磁盘是否已损坏 |
-| `namespaceOf(child)` | 派生命名空间，共享同一文件 |
+| `read(fallback?)` | 读取整份内容；文件不存在返回 `fallback`（默认 `{}`） |
+| `write(value)` | 覆盖整份；不可 JSON 化的值抛 `TypeError` |
+| `update(fn, fallback?)` | 读改写；`fn` 必须同步，返回 `undefined` 视为删除文件 |
+| `remove()` | 删除文件 |
+| `exists()` | 文件是否存在 |
+| `invalidate()` | 丢弃缓存，下次读取重新解析 |
 
-### 运行期人工改文件需 `reload()`
+### 每个文件都是安全的
 
-存储只在启动时读一次，之后一直用内存缓存。因此**运行期手工修改或删除存储文件不会生效**，下一次写入还会把旧缓存覆盖回去：
+写入自带三条保证：
 
-```js
-// 启动后读到 { a: 1 }
-// 此时人工把文件改成 { a: 999 }
-
-storage.get('a');        // 1     ← 仍是旧缓存
-storage.set('b', 2);     // 文件变成 { a: 1, b: 2 }   ← 人工改动被覆盖
-
-storage.reload();        // ✅ 重新加载
-storage.get('a');        // 999
-```
-
-需要在运行期接受外部改动时（管理后台重置数据、手工修复）主动调用 `reload()`。返回 `false` 表示磁盘内容有问题，已进入保护状态。
-
-`reload()` 不能在 `batch()` 区间内调用——那会连同批内尚未落盘的写入一起丢掉，会直接抛错。
-
-### 写盘失败的可观测性
-
-写盘失败（磁盘满、文件被占用）时**数据留在内存、不会丢失**，下一次任意写入会带着完整缓存重试。但若此时进程崩溃，这部分改动就没了。
-
-两个只读属性可以感知状态：
+| 特性 | 说明 |
+| --- | --- |
+| **原子落盘** | 先写 `.tmp` 再 rename，中断不会留下半个 JSON |
+| **损坏保护** | 解析失败时**不覆盖**原文件，记 error 日志并把 `corrupted` 置 `true`；损坏期间的写入只进内存，同样记 warn |
+| **快照隔离** | `read()` / `update()` 返回副本；`write()` 存副本 —— 改原对象不会让内存与磁盘分叉 |
 
 ```js
-if (this.ctx.storage.dirty) {
-    this.log.warn('存储有未落盘的改动，请检查磁盘');
-}
-if (this.ctx.storage.corrupted) {
-    this.log.error('存储文件损坏，写入只进内存');
-}
+const data = accounts.read();
+data.u1.name = '改了';        // ← 不影响存储
+
+accounts.read().u1.name;      // 还是原值
 ```
 
-- 落盘到 `data/storage/<插件ID>.json`，SDK 自己管理，框架不参与；
-- 内存缓存 + **原子写盘**（先写 `.tmp` 再 rename），写入操作本身不会留下半个文件；
-- 写入立即更新内存并落盘，插件存储量小，换来的是进程意外退出不丢数据。
-
-### 损坏保护
-
-原子写只保证**本程序的写入过程**完整，无法阻止文件在其它途径上变坏：旧版本遗留的坏文件、用编辑器手工改错、磁盘或文件系统故障。因此读取时额外做了一手保护：
-
-磁盘文件**解析失败时不会用空表覆盖它**：
-
-- 读取返回空，日志里有一条 `error`；
-- 本次运行的写入只更新内存、**不落盘**，原文件原样保留供人工排查；
-- 修复或删除文件后重启插件即可恢复（新实例重新读取）。
-
-这是为了避免「读不出来 → 当成空 → 写回只剩新键」导致原有数据永久丢失。
-
-> 代价：损坏期间插件的存储只写内存，重启后本轮写入的数据会丢失。
-> 这是有意的取舍：宁可丢一轮运行数据，也不覆盖可能还能人工救回的文件。
-
-### 键的类型
-
-`key` 只接受**非空字符串或有限数字**：
+### 两个只读状态
 
 ```js
-storage.set('user:1', data);   // ✅
-storage.set(42, value);        // ✅ 存为 '42'
-storage.set({}, value);        // ❌ TypeError
+if (accounts.dirty) this.log.warn('有未落盘的改动');
+if (accounts.corrupted) this.log.error('文件损坏，写入只进内存');
 ```
 
-对象、数组、`Symbol`、`NaN`、空字符串都会被拒绝。原因是 `String({})` 一律得到 `[object Object]`，不同的 key 会**静默互相覆盖**。
+| 属性 | 含义 |
+| --- | --- |
+| `dirty` | 写盘失败过，数据只在内存，下次写入会重试 |
+| `corrupted` | 磁盘内容损坏，写入不再覆盖原文件 |
 
-### 可存的值类型
+`remove()` 删文件失败时（Windows 上文件被占用很常见）缓存会**恢复原状**，
+`read()` 拿到的仍是磁盘上的旧内容；`invalidate()` 会丢掉未落盘的改动，
+此时会先记一条 warn。
 
-存储底层是 JSON，只接受**能被 JSON 原样表达**的值。写入时校验，不合法直接抛 `TypeError`（而不是等到落盘时静默变形）：
+### 为什么要分文件
 
-| 值 | 结果 |
-|---|---|
-| 字符串 / 数字 / 布尔 / `null` | ✅ |
-| 普通对象 / 数组（可嵌套） | ✅ |
-| 同一对象在兄弟位置重复出现 | ✅ 允许（不是环） |
-| `undefined` | ❌ 用 `delete()` 删除 |
-| `NaN` / `Infinity` | ❌ JSON 会变成 `null` |
-| 函数 / `Symbol` | ❌ JSON 会直接丢掉 |
-| `BigInt` | ❌ `JSON.stringify` 无法处理 |
-| `Map` / `Set` | ❌ JSON 会变成空对象 |
-| `Date` | ❌ 会变成字符串，读回来不是 `Date` |
-| `Buffer` / `TypedArray` | ❌ 请转 base64 字符串 |
-| 循环引用 | ❌ |
+早期版本把插件状态全塞进一份 `data/storage/<插件ID>.json` 键值文件：
 
-错误信息带完整路径，例如 `存储值不能是 Date（键 settings → push.birthday）`。
+| 问题 | 后果 |
+| --- | --- |
+| 全量重写 | 改一个键要重写整个文件 |
+| 无法分类 | 账号表、统计、结果混在一起 |
+| 排查困难 | 打开文件看到几百个扁平的 `a:b` 键 |
+
+现在一个文件一个用途，改 `stats` 不会重写 `accounts`，人工排查时也能按文件定位。
+
+## 子目录：`ctx.storage.dirOf(name)`
+
+非 JSON 的数据（日志、下载的二进制、引擎安装）用子目录：
 
 ```js
-// 错误：存 Date
-this.ctx.storage.set('user', { birthday: new Date() });
-
-// 正确：存 ISO 字符串
-this.ctx.storage.set('user', { birthday: new Date().toISOString() });
+const logs = this.ctx.storage.dirOf('logs');        // data/<id>/logs/，已创建
+const engine = this.ctx.storage.dirOf('engine');
 ```
 
-### 快照语义
+返回绝对路径，目录不存在时自动创建。名字规则与文件名相同，见下。
 
-`set()` 存的是**值的副本**，`get()` 返回的也是**副本**：
+## 文件与目录的命名
+
+`file(name)` 与 `dirOf(name)` 共用一套规则：
+
+| 输入 | 结果 |
+| --- | --- |
+| `accounts` / `账号` / `my stats` | ✅ 原样 |
+| `accounts.json` | ✅ 后缀剥掉，存为 `accounts.json` |
+| `abc...` / `  abc  ` | ✅ 尾随的点与首尾空白剪掉，存为 `abc` |
+| `.hidden` | ✅ 原样，存为 `.hidden.json` |
+| `a/b` / `a\b` | ❌ 抛 `PluginError`，数据目录下只有一层 |
+| `` / `  ` / `.` / `..` | ❌ 抛 `PluginError`，归一后为空 |
+| `a:b`（Windows） | ❌ 抛 `PluginError`，会被当成 NTFS 数据流写进别的文件 |
+| `con` / `nul` / `com1`（Windows） | ❌ 抛 `PluginError`，保留设备名，写入会被丢弃 |
+| `../x` / 绝对路径 | ❌ 抛 `PluginError`，不能指到数据目录之外 |
+
+尾随的点与空格必须**主动剪掉**，因为 Windows 会丢弃它们 —— 不处理的话会出现「写了 `abc.` 却读到 `abc`」这种诡异现象。
+
+含 `\` `/` 的名字**不做静默改写**（比如折成 `-`）：那会让 `a/b` 和真正的 `a-b` 挤进同一个文件，无声合并比直接报错难查得多。
+
+Windows 上的冒号与保留设备名单独拦截：前者是 NTFS 备用数据流（`a:b.json` 实际写进了 `a` 的隐藏流），后者写入**不报错也不落盘**。其余非法字符（`?` `*` `<` `>` `|` `"` 等）不预检，交给文件系统报错（`EINVAL` / `ENAMETOOLONG`），错误信息更准确。
+
+## 列出已有文件
 
 ```js
-const cfg = { push: true };
-storage.set('settings', cfg);
-
-cfg.push = false;                    // ← 改原对象不影响存储
-storage.get('settings').push;        // true
-
-const got = storage.get('settings');
-got.push = 'hacked';                 // ← 改返回值也不影响存储
-storage.get('settings').push;        // true
+this.ctx.storage.names();   // ['accounts', 'results', 'stats']
 ```
 
-改值必须走 `set()`。这样内存与磁盘永远一致，不会出现「内存是新值、重启后回滚成旧值」的情况。
+只列 `.json`，写盘中断留下的 `accounts.json.tmp` 不会出现（下次写入会覆盖它）。
 
-`get()` 的**兜底值也会被拷贝**，所以这种写法是安全的：
+`timers.json` 也在列表里 —— 它由框架 SDK 的定时器管理（`{ tasks, lastRun }`），插件**不要**用 `storage.file('timers')` 去写它。
 
-```js
-const list = storage.get('queue', []);
-list.push(item);           // 不会污染同一个 fallback 对象
-storage.set('queue', list);
-```
+## 键值存储已移除
 
-兜底值不要求可 JSON 化（`get` 是读取路径，不会因兜底值里有函数而报错）；只有 `set` 的值才做严格校验。
+旧版的 `storage.get/set/update/delete/keys/namespaceOf/batch` 已全部删除。迁移方式：
 
-### 批量写入
+| 旧写法 | 新写法 |
+| --- | --- |
+| `storage.namespaceOf('accounts').get(id)` | `storage.file('accounts').read()[id]` |
+| `storage.set('count', 1)` | `storage.file('state').update(s => ({...s, count: 1}))` |
+| `storage.batch(() => {...})` | 直接操作文件：`const d = f.read(); ...; f.write(d)` |
 
-每次 `set` 都会把整份配置序列化并写盘。逐条写入几百个键时开销叠加明显（实测 200 次约 150 ms），用 `batch()` 包起来只写一次：
+一个文件一次读写，`batch` 不再需要 —— 这本来就是「分文件」带来的好处。
 
-```js
-this.ctx.storage.batch(() => {
-    for (const user of users) this.ctx.storage.set(user.id, user);
-});
-```
+## 不适合放什么
 
-- 区间内**立即对读可见**：`get` / `keys` 拿到的都是最新值；
-- 支持嵌套，最外层结束时才落盘；
-- `fn` 抛错时，已写入的键依然保留（与逐条 `set` 一致），错误原样抛出；
-- 命名空间可共享同一个 batch。
-
-### 读改写 `update`
-
-`updater` 必须是**同步函数**：
-
-```js
-storage.update('count', (n) => (n ?? 0) + 1, 0);   // ✅
-storage.update('count', async (n) => n + 1, 0);    // ❌ 抛 TypeError
-```
-
-存储是同步 API，异步读改写不原子：两个并发的 `update` 会互相覆盖。需要异步计算时先 `await` 出结果，再调 `set()`。
-
-`updater` 返回 `undefined` 视为删除该键。
-
-### 命名空间
-
-```js
-const prefs = this.ctx.storage.namespaceOf('prefs');
-prefs.set('theme', 'dark');   // 实际键为 'prefs:theme'
-```
-
-多个模块共享同一份文件，键加前缀区分。派生命名空间与父级共享缓存与损坏状态。
-
-**`:` 是命名空间分隔符**，`keys()` / `clear()` 只作用于本层：
-
-```js
-storage.set('a', 1);              // 根层
-const prefs = storage.namespaceOf('prefs');
-prefs.set('theme', 'dark');       // prefs:theme
-
-storage.keys();                   // ['a']            ← 不含 prefs:theme
-prefs.keys();                     // ['theme']
-storage.namespaceOf('prefs:x');   // 更深一层，prefs 的 keys() 不会看到它的键
-```
-
-- 根层的键名不能包含 `:`（会被当成某个子命名空间的键）；
-- `clear()` 一次落盘，不会逐键触发写文件。
-
-### 不适合放什么
-
-存储是单文件全量重写，**不适合**：大量数据（历史记录、图片）、需要人手工编辑的配置（用 `this.configs`）、结构化账号表（自己管理 JSON 文件更清晰）。
-
-## 与配置的区别
-
-| | `this.configs` | `this.ctx.storage` |
-| --- | --- | --- |
-| 形态 | 多文件 yaml，人可读可改 | 单文件 JSON 键值 |
-| 适用 | 面向用户的设置项 | 运行状态、计数、缓存 |
-| 默认值 | 支持分层合并 | 无 |
-| 位置 | `config/<id>/` | `data/storage/<id>.json` |
+| 内容 | 该去哪 |
+| --- | --- |
+| 面向用户的设置项 | `this.configs`（`config/<id>/*.yaml`，可手工编辑） |
+| 大文件（图片、视频、数据库） | `storage.dirOf()` 拿子目录自己管 |
+| 临时文件 | `paths.tempDir`（可随时清空） |
 
 ## 跨插件服务
 
@@ -245,7 +190,7 @@ if (await this.ctx.hasService('demo.echo')) {
 
 ## 路径 `this.paths`
 
-模块顶层就要算路径时用 SDK 导出的 `paths`；已进入生命周期钩子的代码优先用 `this.paths`。两者是同一个对象。
+模块顶层就要算路径时用 SDK 导出的 `paths`；已进入生命周期钩子的代码优先用 `this.paths`。两者是同一个冻结对象。
 
 ```js
 import { paths } from 'xiaobot/sdk';
@@ -254,30 +199,25 @@ import path from 'node:path';
 const file = path.join(paths.tempDir, 'cache.json');
 ```
 
-```js
-// 插件内
-const file = path.join(this.paths.tempDir, 'cache.json');
-```
-
 **不要用 `process.cwd()`** 推导路径：进程可能在任意目录启动。
 
-### 插件数据目录
+| 字段 | 路径 |
+| --- | --- |
+| `paths.root` | 项目根 |
+| `paths.defaultsDir` | `resources/config/`，随代码分发的默认配置 |
+| `paths.configDir` | `config/`，用户配置层 |
+| `paths.dataDir` | `data/`，存储与账号状态 |
+| `paths.logsDir` | `data/logs/` |
+| `paths.tempDir` | `temp/`，可随时清空 |
+| `paths.pluginsDir` | `plugins/` |
+| `paths.packageFile` | `package.json` |
 
-```js
-this.configDir      // config/<插件ID>/
-```
+## 与配置的区别
 
-数据目录自己从 `this.paths.dataDir` 派生：
-
-```js
-const dataDir = path.join(this.paths.dataDir, 'my-plugin');
-```
-
-## JSON 文件读写建议
-
-需要结构化存储（账号表、统计、快照）时，插件自己管理 JSON 文件。注意两点：
-
-1. **读带缓存**：一次操作会反复读同一份数据（每个账号查一次统计），按 `mtime + size` 缓存可避免重复读盘；
-2. **写用原子替换**：先写 `<file>.tmp` 再 rename，断电不会写出半个文件。写后主动更新缓存，因为同一毫秒内连续写时 mtime 可能不变。
-
-仓库内的 `checkin-plugin/src/storage/json-file.js` 是一份可参考的实现。
+| | `this.configs` | `this.ctx.storage` |
+| --- | --- | --- |
+| 形态 | 多文件 yaml | 数据目录 + JSON 文件 |
+| 适用 | 面向用户的设置项 | 插件运行数据 |
+| 手工编辑 | 可以 | 不建议 |
+| 默认值 | 支持分层合并 | 无 |
+| 位置 | `config/<id>/` | `data/<id>/` |

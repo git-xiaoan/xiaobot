@@ -40,7 +40,7 @@ loadModules
 | 能力 | 位置 | 文档 |
 | --- | --- | --- |
 | 配置 | `this.configs` | [config.md](./config.md) |
-| 键值存储 | `this.ctx.storage` | [storage.md](./storage.md) |
+| 数据目录与文件 | `this.ctx.storage` / `this.ctx.dataDir` | [storage.md](./storage.md) |
 | 定时器 | `this.timers` | [timers.md](./timers.md) |
 | 渲染 | `this.render` | [render.md](./render.md) |
 | 子进程 | `this.spawn()` | [lifecycle.md](./lifecycle.md) |

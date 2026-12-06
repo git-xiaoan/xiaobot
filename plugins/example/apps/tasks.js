@@ -8,8 +8,8 @@
  * 需要发消息时能直接 `this.bot(accountId)`。
  *
  * 第一个参数是**任务 key**：同一个 key 再次登记就是更新，所以 `onStart`
- * 重复执行不会凭空多出任务。第三个参数用方法名，任务定义会落到
- * `data/timers/example.json`，暂停、停用乃至进程重启后都能自动还原。
+ * 重复执行不会凭空多出任务。第三个参数用方法名，任务定义会落到插件数据目录的
+ * `data/example/timers.json`，暂停、停用乃至进程重启后都能自动还原。
  */
 export default {
     title: '定时任务',

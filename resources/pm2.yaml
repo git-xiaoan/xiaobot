@@ -23,3 +23,7 @@ apps:
     # pm2 停止/重启进程的等待时间，需大于插件退出清理的耗时，
     # 否则进程会被 SIGKILL 强杀，插件持有的子进程（如浏览器）将成为孤儿
     kill_timeout: 10000
+    # 优雅停机：不发 SIGINT/SIGTERM，而是投一条 `{ topic: 'shutdown' }` 消息
+    # （入口的 `process.on('message')` 收到后先断适配器连接再退出）。
+    # Windows 上 pm2 没有 treekill，不开这一项就只能硬杀，旧进程可能还占着 OneBot 连接
+    shutdown_with_message: true

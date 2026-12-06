@@ -69,7 +69,8 @@ export class WsClient {
 
         socket.on('open', () => {
             this.#attempt = 0;
-            // 连接成功由内核统一报「适配器 xxx 已连接」，这里只留排查用的细节
+            // 首次连接由内核打「适配器 xx 已连接」，重连由 reportConnected() 补「已重新连上」；
+            // 这里只留排查用的细节
             logger.debug(`WebSocket 已连接: ${this.url}`);
             this.#resolveReady?.();
             this.#resolveReady = null;

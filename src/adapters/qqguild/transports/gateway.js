@@ -156,7 +156,8 @@ export class GatewayTransport {
             this.#socket = socket;
 
             socket.on('open', () => {
-                // 连接成功由内核统一报，传输层只留排查用的细节
+                // 首次连接由内核打「适配器 xx 已连接」，重连由 reportConnected() 补「已重新连上」；
+                // 传输层只留排查用的细节
                 logger.debug('QQ 频道网关已连接');
                 this.onOpen?.();
                 settle(null);

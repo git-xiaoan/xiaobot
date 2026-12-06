@@ -42,6 +42,13 @@ for (const signal of ['SIGINT', 'SIGTERM']) {
     process.on(signal, () => void exit(`收到 ${signal}，正在退出…`));
 }
 
+// pm2 的优雅停机：启动时带 `--shutdown-with-message`（或 `shutdown_with_message: true`）
+// 就不发信号，而是投一条 `{ topic: 'shutdown' }` 消息。子进程先断连接再退出，
+// 新进程接手时不会再撞上「旧进程还占着 OneBot 连接」的窗口。
+process.on('message', (msg) => {
+    if (msg?.topic === 'shutdown') void exit('收到 pm2 停机指令，正在退出…');
+});
+
 // 启动：先装框架与适配器，最后加载插件；失败即非 0 退出
 try {
     await app.start();

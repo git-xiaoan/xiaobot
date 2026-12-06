@@ -15,7 +15,8 @@ import { CACHE_DIR } from '../../shared/paths.js';
  * 子类必须声明静态 `type`，与 `accounts.yaml` 里的 `type` 对应。
  *
  * 子类至少要覆盖：`start` / `stop` / `callAction` / `setCapabilities`。
- * 其余（`init` / `onConnected` / `listAccounts` / `transportKind` / `endpoint`）都有默认实现。
+ * 其余（`init` / `onConnected` / `reportConnected` / `listAccounts` / `transportKind` / `endpoint`）
+ * 都有默认实现。
  */
 export class Adapter {
     static type = 'unknown';
@@ -185,6 +186,33 @@ export class Adapter {
     /** 连接断了：把承载的账号标离线 */
     reportDisconnected(reason = '连接已断开') {
         this.reportAll(AccountStatus.OFFLINE, reason);
+    }
+
+    /** 首次连接是否已由内核报过（`start()` 每次重置） */
+    #announced = false;
+
+    /** 重置首次连接播报标记：适配器实例被重复启动时调用 */
+    resetConnectedAnnounce() {
+        this.#announced = false;
+    }
+
+    /**
+     * 传输层每次连上时调用
+     *
+     * 首次连接由内核在 `start()` 返回后统一报「适配器 xx 已连接」；重连是传输层
+     * 自己发起的，内核看不到，因此从第二次起在这里补一行「已重新连上」。
+     * 两种情况下都要把账号标回在线，否则断过一次就永久显示离线。
+     */
+    reportConnected() {
+        if (!this.#announced) {
+            this.#announced = true;
+        } else {
+            const endpoint = this.endpoint;
+            const transport = this.transportKind;
+            const detail = [endpoint, transport ? `[${transport}]` : ''].filter(Boolean).join(' ');
+            logger.info(`适配器 ${this.id} 已重新连上${detail ? ` ${detail}` : ''}`);
+        }
+        this.reportAll(AccountStatus.ONLINE, 'adapter');
     }
 
     /**

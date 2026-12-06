@@ -70,11 +70,12 @@ export class OneBot11Adapter extends Adapter {
     }
 
     async start() {
+        this.resetConnectedAnnounce();
         const transport = this.#createTransport();
         await transport.start({
             onEvent: (raw) => this.#onEvent(raw),
             // 重连成功后把已知身份重新标在线，否则断过一次就永久显示离线
-            onOpen: () => this.reportAll('online', 'adapter'),
+            onOpen: () => this.reportConnected(),
             onClose: () => this.reportDisconnected(),
         });
         this.#transport = transport;

@@ -75,6 +75,7 @@ export class DiscordAdapter extends Adapter {
     }
 
     async start() {
+        this.resetConnectedAnnounce();
         const transport = this.#createTransport();
         this.#transport = transport;
 
@@ -82,7 +83,7 @@ export class DiscordAdapter extends Adapter {
             await transport.start({
                 onEvent: (packet) => this.#onPacket(packet),
                 onReady: (info) => this.#onReady(info),
-                onOpen: () => this.reportAll('online', 'adapter'),
+                onOpen: () => this.reportConnected(),
                 onClose: () => this.reportDisconnected(),
             });
         } catch (error) {

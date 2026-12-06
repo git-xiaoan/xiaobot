@@ -55,6 +55,7 @@ import { logger } from '../../shared/logger/logger.js';
     }
 
     async start() {
+        this.resetConnectedAnnounce();
         const transport = this.#createTransport();
         // 只有 ws-client 是「一条连接 = 全部账号」：断开就是全掉线。
         // ws-server / webhook 是多对多（别的客户端可能还连着），http 无长连接，
@@ -64,7 +65,7 @@ import { logger } from '../../shared/logger/logger.js';
             onEvent: (event) => this.#onEvent(event),
             ...(monitor
                 ? {
-                      onOpen: () => this.reportAll('online', 'adapter'),
+                      onOpen: () => this.reportConnected(),
                       onClose: () => this.reportDisconnected(),
                   }
                 : {}),

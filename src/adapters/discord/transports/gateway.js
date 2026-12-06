@@ -94,7 +94,8 @@ export class DiscordGatewayTransport {
 
         socket.on('open', () => {
             this.#attempt = 0;
-            // 连接成功由内核统一报，传输层只留排查用的细节
+            // 首次连接由内核打「适配器 xx 已连接」，重连由 reportConnected() 补「已重新连上」；
+            // 传输层只留排查用的细节
             logger.debug(`Discord Gateway 已连接: ${this.url}`);
             this.#handlers.onOpen?.();
         });

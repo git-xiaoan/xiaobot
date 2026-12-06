@@ -64,7 +64,9 @@ export class QqGuildAdapter extends Adapter {
 
     /** 启动网关并等待 READY；凭证失败时保持离线而不抛错 */
     async start() {
+        // 已在运行时保留播报状态：此时没有重新连接，不该把下一条当成首次
         if (this.#transport) return;
+        this.resetConnectedAnnounce();
 
         if (this.transportKind !== 'gateway') {
             logger.error(`qqguild 不支持的 transport: ${this.transportKind}，适配器将保持离线`);
@@ -95,7 +97,7 @@ export class QqGuildAdapter extends Adapter {
             reconnect: this.#reconnectOptions(),
             onReady: (d) => this.#onReady(d),
             onDispatch: (payload) => this.#onDispatch(payload),
-            onOpen: () => this.reportAll('online', 'adapter'),
+            onOpen: () => this.reportConnected(),
             onClose: () => this.reportDisconnected(),
         });
         this.#transport = transport;
@@ -142,7 +144,9 @@ export class QqGuildAdapter extends Adapter {
         if (!this.capabilities.supportsAction(action)) {
             return fail(RetCode.UNSUPPORTED_ACTION, `qqguild 未声明动作 ${action}`);
         }
-        if (!this.#rest) {
+        // 判据与其它适配器一致：传输层没有就算未启动。
+        // `#rest` 只表示拿到了应用凭证（`stop()` 时清空），网关断了它依然在，不能当启动标志。
+        if (!this.#transport) {
             return fail(RetCode.NETWORK_ERROR, 'qqguild 适配器尚未启动');
         }
 

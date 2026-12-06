@@ -129,7 +129,7 @@ test('toV12Event 映射频道消息与发送消息', () => {
         user_id: 2,
         message: [],
     });
-    assert.equal(sent.sub_type, 'self');
+    assert.equal(sent, null, '自己发出消息的回执不上抛');
 });
 
 test('toV12Event 映射群通知', () => {

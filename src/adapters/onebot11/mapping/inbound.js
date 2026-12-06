@@ -87,8 +87,10 @@ export function toV12Event(raw, options = {}) {
 
     switch (raw?.post_type) {
         case 'message':
-        case 'message_sent':
             return mapMessageEvent(raw, self);
+        // 本账号发出消息的回执，不是入站消息（user_id 是自己，接收方在 target_id）
+        case 'message_sent':
+            return null;
         case 'notice':
             return mapNoticeEvent(raw, self);
         case 'request':
@@ -130,7 +132,6 @@ function mapMessageEvent(raw, self) {
         event.channel_id = toId(raw.channel_id);
     }
 
-    if (raw.post_type === 'message_sent') event.sub_type = event.sub_type || 'self';
     if (raw.sender?.nickname) event['qq.nickname'] = raw.sender.nickname;
     if (raw.sender?.card) event['qq.card'] = raw.sender.card;
     if (raw.sender?.role) event['qq.role'] = raw.sender.role;

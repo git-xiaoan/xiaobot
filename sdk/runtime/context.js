@@ -23,7 +23,7 @@ import { RuleTable } from './rules.js';
 import { deployDefaults, PluginConfig, validateConfigDeclarations } from './config/index.js';
 import { applyPlugin, declarationsOf } from './declarations.js';
 import { runAppHooks } from '../plugin.js';
-import { PluginStorage } from './storage.js';
+import { PluginStorage } from './storage/index.js';
 import { Timers } from './timers/index.js';
 import { ChildProcesses } from './child-processes.js';
 
@@ -514,8 +514,10 @@ export function createRuntime(io) {
         // 插件数据目录：`data/<插件ID>/`，存储、定时定义与插件自己写的文件都在这里
         storage.configure({ dir: pluginId ? join(PATHS.dataDir, pluginId) : null });
         // 定时定义就是数据目录里的 timers.json：交给 TimerStore 自己读写（结构与
-        // StorageFile 的「整份覆盖」不同），这里只把路径告诉它
-        timers.configure({ file: storage.available ? storage.file('timers').file : null });
+        // StorageFile 的「整份覆盖」不同），这里只把路径告诉它。
+        // 不走 `storage.file('timers')`：那等于在存储里登记一个不属于插件的句柄，
+        // 还会让 `storage.file('timers')` 看起来是可用的写法，而文档明确说不要用
+        timers.configure({ file: storage.path ? join(storage.path, 'timers.json') : null });
 
         // 各实例的 configs 声明并集，先校验再部署
         const declarations = plugins.map((item) => item?.spec?.configs ?? []);

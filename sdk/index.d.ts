@@ -300,23 +300,23 @@ export interface Event {
  * 写入自带三条保证：
  * - **原子落盘**：先写 `.tmp` 再 rename，中断不会留下半个 JSON；
  * - **损坏保护**：解析失败时拒绝覆盖，原文件保留供人工排查（`corrupted` 为 `true`）；
- * - **快照隔离**：`read()` 返回副本，改它不影响存储；`write()` 存副本，
- *   写完再改原对象也不会让内存与磁盘分叉。
+ * - **快照隔离**：`read()` 返回副本；`write()` / `update()` 入内存与磁盘的都是快照 ——
+ *   拿到返回值后再改它不会让内存与磁盘分叉。
  */
 export interface StorageFile {
-    /** 文件名（不含目录与扩展名） */
+    /** 数据名（相对数据目录，多级用 `/` 分隔，不含 `.json`） */
     readonly name: string;
     /** 文件绝对路径 */
     readonly file: string;
-    /** 文件是否已存在 */
+    /** 磁盘上是否有这个文件（有未落盘改动而文件不存在时仍为 `false`） */
     exists(): boolean;
-    /** 是否有尚未成功落盘的改动 */
+    /** 有未落盘的改动（写盘失败，或文件损坏期间的写入） */
     readonly dirty: boolean;
     /** 磁盘内容是否已损坏（损坏期间写入只进内存、不落盘） */
     readonly corrupted: boolean;
 
     /**
-     * 读取整份内容；文件不存在时返回 `fallback`
+     * 读取整份内容；文件不存在（或内容是 `null`）时返回 `fallback`
      *
      * 返回的是副本。
      *
@@ -326,14 +326,19 @@ export interface StorageFile {
      */
     read<T = Record<string, any>>(fallback?: T): T;
 
-    /** 覆盖整份内容；不可 JSON 化的值直接抛 `TypeError` */
+    /**
+     * 覆盖整份内容；不可 JSON 化的值直接抛 `TypeError`
+     *
+     * 整份写成 `null` / `undefined` 等于「没有这份数据」，同样抛错：
+     * 清空用 `remove()`，删字段从对象里删。嵌套值为 `null` 不受影响。
+     */
     write<T>(value: T): T;
 
     /**
      * 读改写
      *
      * `updater` 必须是同步函数（异步读改写不原子）；返回 `undefined` 视为删除文件。
-     * 返回值与 `read()` 一样是副本。
+     * 返回的是 `updater` 的返回值本身；存储内部存快照，拿到后再改它不影响已落盘的数据。
      */
     update<T = Record<string, any>>(updater: (value: T) => T, fallback?: T): T;
 
@@ -353,11 +358,14 @@ export interface StorageFile {
  * 管理 `data/<插件ID>/` 下的 JSON 文件与子目录，由框架在 `setup` 阶段创建。
  * 插件 ID 为空时目录为 `null`，此时 `file()` / `dirOf()` 抛错。
  *
+ * 名字是**相对数据目录的路径**，可多级（`/` 分隔），中间目录自动创建。
+ * 名字统一转小写，`file('State')` 与 `file('state')` 是同一份文件。
+ *
  * ```js
- * this.ctx.storage.file('accounts').read()     // data/<id>/accounts.json
- * this.ctx.storage.file('stats').write({ ok: 1 })
- * this.ctx.storage.dirOf('logs')               // data/<id>/logs/（已创建）
- * this.ctx.dataDir                             // data/<id>/ 绝对路径
+ * this.ctx.storage.file('accounts').read()          // data/<id>/accounts.json
+ * this.ctx.storage.file('messages/10001').write({}) // data/<id>/messages/10001.json
+ * this.ctx.storage.dirOf('logs/2026')               // data/<id>/logs/2026/（已创建）
+ * this.ctx.dataDir                                  // data/<id>/ 绝对路径
  * ```
  */
 export interface Storage {
@@ -369,19 +377,25 @@ export interface Storage {
     /**
      * 取一个 JSON 文件句柄（句柄本身不建文件，首次写入时才落盘）
      *
-     * 名字规则见 [storage.md](../../docs/sdk/storage.md)：`.json` 后缀可省，
-     * 首尾空白与尾随的点剪掉；归一后为空或含路径分隔符时抛 `PluginError`。
+     * `name` 可多级、可省 `.json`，统一转小写：`file('Messages/10001')` → `data/<id>/messages/10001.json`。
+     * 越界（`../x`、绝对路径）、空路径段、NUL 字符、`:` 与 Windows 保留设备名抛 `PluginError`。
      */
     file(name: string): StorageFile;
 
     /**
      * 取子目录（不存在则创建，创建失败抛错），返回绝对路径
      *
-     * 用于日志、二进制、引擎安装等非 JSON 数据。名字规则与 `file()` 相同。
+     * 用于日志、二进制、引擎安装等非 JSON 数据；同样支持多级（`dirOf('a/b/c')`）。
+     * 每次调用都会 `mkdir`（幂等）：目录可能被外部删掉，不会缓存「已创建」。
      */
     dirOf(name: string): string;
 
-    /** 数据目录下已有的 JSON 文件名（不含扩展名；`.json.tmp` 不算） */
+    /**
+     * 递归列出已有的 JSON 数据名，与 `file()` 入参同形
+     *
+     * `['accounts', 'messages/10001', 'stats']`；`.json.tmp` 不算。
+     * 名字统一转小写，可直接传给 `file()`。
+     */
     names(): string[];
 }
 // ── 图片渲染（shotium） ─────────────────────────────────────

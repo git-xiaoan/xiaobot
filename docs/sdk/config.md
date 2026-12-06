@@ -18,6 +18,11 @@ super({
 
 首次启动会把 `source` 拷贝成 `target`。之后两边**分层合并**，见下。
 
+> 这份声明属于**插件类**，框架要等类实例化后才能读到它，因此 `this.configs` 在
+> `onLoad` 起才可用（模块顶层读 `pluginContext().configs` 是 `null`）。
+> 其余资源（路径、`storage`、`timers`）在 `import` 之前就绪，见
+> [lifecycle.md](./lifecycle.md) 的「加载顺序」。
+
 ## 分层合并
 
 读取时返回「包内默认值 ← 用户配置」的合并结果。用户文件只需要写自己改过的字段，插件升级新增的字段不用用户手动补：

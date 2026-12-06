@@ -23,14 +23,15 @@ export { seg, createSegment } from '../src/shared/message/segment.js';
 export { extractText, toAltMessage } from '../src/shared/message/message.js';
 
 // ── 全局路径 ────────────────────────────────────────────────
-// 模块顶层就要算路径时用（`ctx.paths` 在 setup 之前不存在）；
-// 已进入生命周期钩子的代码优先用 `this.paths`。两者是同一个对象。
+// 模块顶层就要算全局路径时用（`ctx.paths` 也是同一个对象，但还得先拿到 ctx）。
 
 export { PATHS as paths } from '../src/shared/paths.js';
 
-// ── 插件上下文（无 `this` 的代码用） ────────────────────────
+// ── 插件上下文（无 `this` 的代码用） ─────────────────────────
 // `apps/` 模块里导出的普通函数、`src/` 下被 import 的工具函数拿不到
-// `this.ctx`，用 `pluginContext()` 取同一个对象。只能在 `onLoad` 之后调用。
+// `this.ctx`，用 `pluginContext()` 取同一个对象。
+// 框架在 import 插件入口之前就把身份、路径、storage、timers 备好了，所以模块
+// 顶层即可用；`ctx.configs` 例外，它要等插件类的声明，`onLoad` 起可用。
 
 export { pluginContext } from './runtime/context.js';
 

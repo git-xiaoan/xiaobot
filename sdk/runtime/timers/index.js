@@ -50,6 +50,8 @@ export class Timers {
     #shouldRun;
     /** @type {((name: string) => Function | null) | null} 按方法名找实现 */
     #resolve;
+    /** @type {() => boolean} 实现查找是否已可用（插件实例是否已建） */
+    #ready;
     /** @type {TimerStore} */
     #store;
     /** @type {Map<string, number>} 上次触发时间（只记录 `catchUp` 任务） */
@@ -66,13 +68,15 @@ export class Timers {
      *   onError?: (error: unknown, label: string) => void,
      *   shouldRun?: () => boolean,
      *   resolve?: (name: string) => Function | null,
+     *   ready?: () => boolean,
      *   file?: string | null,
-     * }} [options]
+     * }} [options] `ready` 为假时「找不到实现」不算错误（插件实例还没建）
      */
-    constructor({ onError, shouldRun, resolve, file } = {}) {
+    constructor({ onError, shouldRun, resolve, ready, file } = {}) {
         this.#onError = onError ?? null;
         this.#shouldRun = shouldRun ?? (() => true);
         this.#resolve = resolve ?? null;
+        this.#ready = ready ?? (() => true);
         this.#store = new TimerStore(file);
     }
 
@@ -173,7 +177,7 @@ export class Timers {
      * 从磁盘读回任务定义
      *
      * 只恢复定义，不建句柄 —— 实现要靠 `resolve` 按名字找，
-     * 因此必须在插件 attach 之后调用。
+     * 因此必须在插件实例建好之后调用。
      */
     load() {
         let orphan = 0;
@@ -336,6 +340,9 @@ export class Timers {
     #lookup(key, handlerName) {
         const fn = this.#resolve?.(handlerName);
         if (typeof fn === 'function') return fn;
+        // 实现查找还没就绪（模块顶层登记、插件实例未建）：留 null，
+        // 等 `load()` 从磁盘重新解析，此时不该报错。
+        if (!this.#ready()) return null;
         logger.warn(`定时任务「${key}」在插件入口类上找不到方法 ${handlerName}，该任务将不执行`);
         return null;
     }

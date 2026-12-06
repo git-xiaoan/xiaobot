@@ -12,6 +12,48 @@ async onStop() {}   // 停用前执行
 
 模块也可以声明同名钩子。模块按 `apps` 顺序启动，停止时按逆序执行；插件类钩子在模块钩子之后执行。覆盖钩子时不需要 `super.onLoad()`。
 
+## 加载顺序：框架先把东西备好，再交给插件
+
+**插件不需要自己初始化任何 SDK 模块。** 顺序固定为：
+
+```
+load()
+  ├─ 宿主下发 pluginId / pluginDir / configDir / dataDir / tempDir / meta / accounts
+  ├─ SDK 配好 storage（建目录）、timers（落盘路径）、ctx 的各个 getter
+  ├─ import(插件入口)          ← 模块顶层即可用 pluginContext()
+  ├─ new Plugin 子类
+  ├─ 部署默认配置 → 构造 this.configs
+  └─ 登记规则
+setup()
+  ├─ attach ctx（this.ctx / this.configs / …）
+  ├─ 跑 onLoad（模块钩子 → 类钩子）
+  └─ 从磁盘还原定时任务定义
+start()
+  ├─ 跑 onStart
+  └─ 开事件闸门、恢复定时器句柄
+```
+
+各资源最早可用的时机：
+
+| 资源 | 模块顶层（import） | `onLoad` |
+| --- | --- | --- |
+| `ctx.pluginId` / `pluginDir` / `configDir` / `dataDir` / `tempDir` | ✅ | ✅ |
+| `ctx.meta` / `ctx.accounts()` | ✅ | ✅ |
+| `ctx.storage.file()` / `dirOf()` | ✅ | ✅ |
+| `ctx.spawn()` / `ctx.render` / `ctx.timers` | ✅ | ✅ |
+| `ctx.configs` | ❌（要等插件类声明） | ✅ |
+
+`ctx.configs` 是唯一晚一步的：它的默认值来自 `super({ configs: [...] })`，而声明属于插件类，只能等模块求值完、实例建好才能部署。所以配置请在 `onLoad` 及之后读，不要在模块顶层读。
+
+反之，**路径与存储一律在模块顶层就能用**，插件不该再自己拼 `<root>/data/<id>`：
+
+```js
+// src/utils/paths.js —— 模块顶层执行，完全合法
+import { pluginContext } from 'xiaobot/sdk';
+const dirOf = (name) => pluginContext().storage.dirOf(name);
+export const paths = { get logs() { return dirOf('logs'); } };
+```
+
 ## 暂停与恢复
 
 暂停只停事件与 SDK 定时器，线程与内存状态保留，**不重跑** `onLoad` / `onStart`。
@@ -37,9 +79,15 @@ async onStop() {}   // 停用前执行
 
 | 时机 | `this.ctx` | `pluginContext()` |
 | --- | --- | --- |
-| 模块加载期（import 时） | — | ❌ 抛错 |
-| 构造函数里 | `null` | ❌ 抛错 |
+| 模块顶层（`import` 期间） | — | ✅（`configs` 除外） |
+| 构造函数里 | `null`（实例还没 attach） | ✅（`configs` 除外） |
 | `onLoad` 及之后 | ✅ | ✅ |
+
+两列不一致是刻意的：`pluginContext()` 拿的是**线程级上下文**，框架在 `import` 之前就把它
+配好了；`this.ctx` 要等 `setup()` 把上下文 attach 到实例上（构造期读它是 `null`）。
+
+插件数据目录在 `import` 之前就已建好，所以模块顶层用 `pluginContext().storage` 读写也没问题。
+详见 [storage.md](./storage.md)。
 
 `pluginContext()` 给拿不到 `this` 的代码用（`apps/` 里导出的普通函数、`src/` 下的工具函数），返回与 `this.ctx` 相同的对象。详见 [plugin.md](./plugin.md)。
 

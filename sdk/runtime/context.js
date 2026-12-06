@@ -108,15 +108,15 @@ let activeContext = null;
  * `apps/` 模块里导出的普通函数、`src/` 下被 import 的工具函数 ——
  * 它们没有 `this`，也收不到事件对象。
  *
- * 只能在 `onLoad` 之后调用：更早（模块加载期、构造函数里）上下文还没挂上。
- * 未就绪时抛错而不是返回 `null`，避免调用方各自判空，把「启动顺序错了」
- * 伪装成「没有数据」。
+ * 调用时机：上下文在运行时构造时就已挂上，各字段逐步就绪 ——
+ * 身份、路径、`storage`、`timers`、`meta`、账号快照在 `import()` 插件入口之前就
+ * 配好（模块顶层可用）；`configs` 需要插件类的声明，`onLoad` 起可用。
  *
  * @returns {any}
  */
 export function pluginContext() {
     if (!activeContext) {
-        throw new Error('插件上下文尚未就绪：只能在 onLoad 之后调用 pluginContext()');
+        throw new Error('插件上下文尚未就绪：只能在 import 插件之后调用 pluginContext()');
     }
     return activeContext;
 }
@@ -139,10 +139,10 @@ export function createRuntime(io) {
     let configs = null;
     let meta = {};
     let pluginDir = '';
+    /** 插件临时目录 `temp/<插件ID>/`（宿主下发，随插件创建） */
+    let tempDir = null;
     /** 事件闸门：假时事件不投递、定时器不触发 */
     let enabled = false;
-    /** 语义暂停：由 `pause()` / `resume()` 维护，与闸门独立 */
-    let paused = false;
     /** @type {Array<any>} 账号快照（`ctx.accounts()` 同步读它） */
     let accountsSnapshot = [];
 
@@ -194,6 +194,8 @@ export function createRuntime(io) {
         onError: (error, label) => reportPluginError(`定时器${label ? `「${label}」` : ''}回调失败: ${format(error)}`),
         shouldRun: () => enabled,
         resolve: resolveTimerHandler,
+        // 实例还没建（模块顶层登记定时任务）时找不到回调是正常的，等 load() 再解析
+        ready: () => plugins.length > 0,
     });
 
     // ── 跨插件服务 ──────────────────────────────────────────
@@ -324,16 +326,14 @@ export function createRuntime(io) {
         pluginId: '',
         logger,
         log: logger,
-        meta,
         seg,
+
+        get meta() {
+            return meta;
+        },
 
         get enabled() {
             return enabled;
-        },
-
-        /** 是否处于暂停（`onPause` 已跑、`onResume` 未跑） */
-        get paused() {
-            return paused;
         },
 
         effect(factory) {
@@ -395,6 +395,25 @@ export function createRuntime(io) {
         },
 
         /**
+         * 插件包根目录（含 `package.json` / `config/` / `resources/`）
+         *
+         * 在 `import()` 之前就已知，模块顶层也能用。
+         */
+        get pluginDir() {
+            return pluginDir;
+        },
+
+        /**
+         * 插件临时目录 `temp/<插件ID>/`
+         *
+         * 随插件创建、可随时删除；用于下载缓存、中间产物等不该进 `data/` 的东西。
+         * 取子目录用 `storage.dirOf()` 管的是 `data/`，两者互不干扰。
+         */
+        get tempDir() {
+            return tempDir;
+        },
+
+        /**
          * 插件数据目录 `data/<插件ID>/`
          *
          * 与 `ctx.storage.path` 是同一个目录，框架已创建。
@@ -417,8 +436,9 @@ export function createRuntime(io) {
     Object.defineProperty(ctx, 'timers', { get: () => timers, enumerable: true });
 
     // 线程级单例：`pluginContext()` 从这里取，供拿不到 `this.ctx` 的代码使用。
-    // 此时上下文已构造完成（getter 都是惰性取值），但 `setup` 之前各字段仍是初始值，
-    // 因此对外承诺的是「onLoad 之后可用」。
+    // 此时上下文已构造完成（getter 都是惰性取值）。身份、路径、`storage`、`timers`、
+    // `meta`、账号快照在 `load()` 的 `import()` 之前就配好，插件模块顶层可用；
+    // `configs` 需要插件类的声明，`load()` 末尾到 `onLoad` 之间就绪。
     activeContext = ctx;
 
     // ── 事件 ────────────────────────────────────────────────
@@ -479,7 +499,83 @@ export function createRuntime(io) {
 
     // ── 生命周期 ────────────────────────────────────────────
 
+    /**
+     * 定下插件身份与全部宿主已知资源
+     *
+     * **必须在 `import()` 之前调用**：插件模块顶层就可能直接用这些值
+     * （`src/storage/*.js` 在顶层取 `pluginContext().storage`、路径模块在顶层拼
+     * `dataDir` / `tempDir`）。框架的职责就是先把东西备好再交给插件，
+     * 不应该反过来要求插件在 `onLoad` 里"再初始化一遍"。
+     *
+     * `load` 与 `setup` 都会调它，重复调用幂等：同一份 payload 下结果一致，
+     * `configure()` 清空句柄缓存后重建的仍是同一批路径，不会丢数据。
+     *
+     * @param {{
+     *   pluginId?: string,
+     *   dataDir?: string | null,
+     *   configDir?: string | null,
+     *   tempDir?: string | null,
+     *   pluginDir?: string,
+     *   meta?: any,
+     *   accounts?: any[],
+     * }} payload
+     */
+    function prepare(payload) {
+        pluginId = payload.pluginId ?? pluginId;
+        ctx.pluginId = pluginId;
+
+        // 数据目录：显式给的优先（测试注入隔离目录）；未给且已有则沿用；
+        // 都没有才按插件 ID 算；显式 `null` 表示不要数据目录（退化为纯内存）。
+        // 必须粘滞：`setup` 往往不带 dataDir，若在这里重算就会把注入的目录盖掉。
+        const dataDir =
+            payload.dataDir !== undefined
+                ? payload.dataDir
+                : (storage.path ?? (pluginId ? join(PATHS.dataDir, pluginId) : null));
+        storage.configure({ dir: dataDir });
+
+        // 定时定义就是数据目录里的 timers.json：交给 TimerStore 自己读写（结构与
+        // StorageFile 的「整份覆盖」不同），这里只把路径告诉它。
+        // 不走 `storage.file('timers')`：那等于在存储里登记一个不属于插件的句柄，
+        // 还会让 `storage.file('timers')` 看起来是可用的写法，而文档明确说不要用
+        timers.configure({ file: dataDir ? join(dataDir, 'timers.json') : null });
+
+        if (payload.configDir !== undefined) configDir = payload.configDir;
+        if (payload.pluginDir !== undefined) pluginDir = payload.pluginDir;
+        if (payload.tempDir !== undefined) {
+            tempDir = payload.tempDir;
+        } else if (!tempDir && pluginId) {
+            tempDir = join(PATHS.tempDir, pluginId);
+        }
+        if (payload.meta !== undefined) meta = payload.meta ?? {};
+        if (payload.accounts !== undefined) accountsSnapshot = payload.accounts ?? [];
+    }
+
+    /**
+     * 构造配置（需要各实例的 `configs` 声明，所以只能在 `import()` 之后、实例建好）
+     *
+     * 幂等：重复调用只重新铺一次默认（已存在则跳过）。
+     */
+    function prepareConfigs() {
+        // 各实例的 configs 声明并集，先校验再部署
+        const declarations = plugins.map((item) => item?.spec?.configs ?? []);
+        for (const [index, list] of declarations.entries()) {
+            const errors = validateConfigDeclarations(list);
+            if (errors.length) {
+                throw new Error(`插件 ${pluginId} 的第 ${index + 1} 个类 configs 声明非法: ${errors.join('; ')}`);
+            }
+        }
+        if (!configDir) return;
+
+        // 铺地：包内默认配置 → config/<id>/（已存在则跳过）
+        const deployed = deployDefaults({ pluginDir, configDir, configs: declarations.flat(), logger });
+        // 默认文件路径以绝对路径交给 PluginConfig，读取时按层合并
+        configs = new PluginConfig({ dir: configDir, defaults: Object.fromEntries(deployed.sources) });
+    }
+
     async function load(payload) {
+        // 先把宿主已知的一切备好，再 import：插件模块顶层就能直接用
+        prepare(payload);
+
         const url = pathToFileURL(payload.entry).href;
         const module = await import(url);
         const exported = module.default ?? module.plugin;
@@ -497,59 +593,26 @@ export function createRuntime(io) {
         // 模块由插件类自己 import 后交给 super({ apps })；框架不扫描任何目录
         plugins = list.map((Ctor) => new Ctor());
 
-        ctx.pluginId = payload.pluginId ?? '';
-        pluginId = ctx.pluginId;
+        // 实例建好 → 声明可用 → 配置与规则一次性构造完，后面只剩跑钩子
+        prepareConfigs();
+        // 规则只能在装配期注册，插件没有增删接口
+        for (const item of plugins) {
+            applyPlugin(rules, item);
+        }
 
         return mergeDeclarations(plugins.map((item) => declarationsOf(item)));
     }
 
     async function setup(payload) {
-        configDir = payload.configDir ?? null;
-        pluginDir = payload.pluginDir ?? '';
-        meta = payload.meta ?? {};
-        ctx.meta = meta;
-        accountsSnapshot = payload.accounts ?? [];
+        // 正常流程已跑过 load，这里再确认一次（幂等）；只调 setup 的场景
+        // （测试与手工装配）也能拿到完整路径。
+        prepare(payload);
+        // 没跑过 load 时 plugins 为空，这里相当于空转；跑过则配置已建好，幂等重铺
+        prepareConfigs();
 
-        // 存储与定时任务的落盘位置由 SDK 自己算，框架不下发
-        // 插件数据目录：`data/<插件ID>/`，存储、定时定义与插件自己写的文件都在这里
-        storage.configure({ dir: pluginId ? join(PATHS.dataDir, pluginId) : null });
-        // 定时定义就是数据目录里的 timers.json：交给 TimerStore 自己读写（结构与
-        // StorageFile 的「整份覆盖」不同），这里只把路径告诉它。
-        // 不走 `storage.file('timers')`：那等于在存储里登记一个不属于插件的句柄，
-        // 还会让 `storage.file('timers')` 看起来是可用的写法，而文档明确说不要用
-        timers.configure({ file: storage.path ? join(storage.path, 'timers.json') : null });
-
-        // 各实例的 configs 声明并集，先校验再部署
-        const declarations = plugins.map((item) => item?.spec?.configs ?? []);
-        for (const [index, list] of declarations.entries()) {
-            const errors = validateConfigDeclarations(list);
-            if (errors.length) {
-                throw new Error(`插件 ${ctx.pluginId} 的第 ${index + 1} 个类 configs 声明非法: ${errors.join('; ')}`);
-            }
-        }
-
-        // 铺地：包内默认配置 → config/<id>/（已存在则跳过）
-        if (configDir) {
-            const deployed = deployDefaults({
-                pluginDir: payload.pluginDir ?? '',
-                configDir,
-                configs: declarations.flat(),
-                logger,
-            });
-            // 默认文件路径以绝对路径交给 PluginConfig，读取时按层合并
-            configs = new PluginConfig({
-                dir: configDir,
-                defaults: Object.fromEntries(deployed.sources),
-            });
-        }
-
-        // 先全部挂 ctx 并注册触发源，再统一跑模块钩子与类钩子
+        // 全部挂上 ctx，再统一跑模块钩子与类钩子
         for (const item of plugins) {
             item.__attach(ctx);
-        }
-        // 规则只能在装配期注册，插件没有增删接口
-        for (const item of plugins) {
-            applyPlugin(rules, item);
         }
         // 模块钩子由框架驱动：插件类覆盖 onLoad 时不需要 `super.onLoad()`
         for (const item of plugins) {
@@ -638,7 +701,6 @@ export function createRuntime(io) {
     function pause() {
         return queueLifecycle(async () => {
             enabled = false;
-            paused = true;
             timers.pause();
             for (const item of [...plugins].reverse()) {
                 try {
@@ -663,7 +725,6 @@ export function createRuntime(io) {
                 }
             }
             timers.resume();
-            paused = false;
             enabled = true;
         });
     }

@@ -2,7 +2,7 @@ import { Worker } from 'node:worker_threads';
 import { messageOf } from '../../shared/util.js';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
-import { CONFIG_DIR } from '../../shared/paths.js';
+import { CONFIG_DIR, DATA_DIR, TEMP_DIR } from '../../shared/paths.js';
 import { PluginError } from '../../shared/errors.js';
 import { logger } from '../../shared/logger/logger.js';
 import { extractText } from '../../shared/message/message.js';
@@ -77,8 +77,12 @@ export class PluginHost {
     constructor(options) {
         this.pluginId = options.pluginId;
         this.manifest = options.manifest;
-        // 插件数据目录：`config/<插件 ID>/`（父目录是硬编码常量）
+        // 插件配置目录：`config/<插件 ID>/`（父目录是硬编码常量）
         this.configDir = path.join(CONFIG_DIR, this.pluginId);
+        // 插件数据目录：`data/<插件 ID>/`，与 configDir 对称
+        this.dataDir = path.join(DATA_DIR, this.pluginId);
+        // 插件临时目录：`temp/<插件 ID>/`，可随时清空
+        this.tempDir = path.join(TEMP_DIR, this.pluginId);
         this.triggers = options.triggers;
         this.dispatcher = options.dispatcher;
         this.accounts = options.accounts;
@@ -118,13 +122,30 @@ export class PluginHost {
 
     // ── 生命周期 ────────────────────────────────────────────
 
+    /**
+     * 下发给 worker 的全部资源
+     *
+     * `load` / `setup` 用同一份：所有路径与快照在 `import()` 之前就能算出来，
+     * 两阶段下发同一份，也让「只调 setup」的测试路径拿到完全相同的结果。
+     */
+    #resources() {
+        return {
+            entry: this.manifest.entry,
+            pluginId: this.pluginId,
+            pluginDir: this.manifest.dir,
+            configDir: this.configDir,
+            dataDir: this.dataDir,
+            tempDir: this.tempDir,
+            meta: this.manifest.toJSON(),
+            accounts: this.accounts.list().map((account) => account.toJSON()),
+        };
+    }
+
     async load() {
         this.#spawn();
-        const declared = await this.#call('load', {
-            entry: this.manifest.entry,
-            pluginDir: this.manifest.dir, // `resources/` 定位渲染模板
-            pluginId: this.pluginId,
-        });
+        // 一次性把宿主知道的一切交给 worker：SDK 会在 `import()` 插件之前就配好，
+        // 插件模块顶层（`src/**` 的工具函数）可直接用，不必自己再拼路径或等 onLoad。
+        const declared = await this.#call('load', this.#resources());
         if (declared && typeof declared === 'object') {
             this.#declared = {
                 title: declared.title ?? '',
@@ -139,12 +160,7 @@ export class PluginHost {
     }
 
     async setup() {
-        const declared = await this.#call('setup', {
-            configDir: this.configDir,
-            pluginDir: this.manifest.dir, // 部署默认配置时定位插件包
-            meta: this.manifest.toJSON(),
-            accounts: this.accounts.list().map((account) => account.toJSON()),
-        });
+        const declared = await this.#call('setup', this.#resources());
         if (declared && typeof declared === 'object' && Array.isArray(declared.triggers)) {
             this.#triggers = declared.triggers;
         }

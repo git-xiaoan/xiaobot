@@ -66,11 +66,12 @@ export class PluginManager {
     }
 
     /**
-     * 插件数据目录：`config/<id>/`
+     * 插件配置目录：`config/<id>/`
      *
-     * 父目录是硬编码常量（`CONFIG_DIR`）。
+     * 父目录是硬编码常量（`CONFIG_DIR`）。插件数据目录是另一个（`data/<id>/`），
+     * 由 SDK 在 `setup` 阶段按插件 ID 算，宿主不经手。
      */
-    dataDirOf(id) {
+    configDirOf(id) {
         return path.join(CONFIG_DIR, id);
     }
 
@@ -84,9 +85,9 @@ export class PluginManager {
      */
     async #createHost(instance) {
         const pluginId = instance.id;
-        const configDir = this.dataDirOf(pluginId);
+        const configDir = this.configDirOf(pluginId);
 
-        // 数据目录必须先存在：插件 onLoad 里可直接读写
+        // 配置目录先建好：默认配置铺地与 onLoad 里读写配置都依赖它
         mkdirSync(configDir, { recursive: true });
 
         return new PluginHost({

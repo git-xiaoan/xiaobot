@@ -2,7 +2,17 @@
 
 ## 插件数据目录 `data/<插件ID>/`
 
-框架在插件启动时创建好这个目录。插件的数据都在这里，**不写在别处**。
+框架在 `load` 阶段就把这个目录建好（**早于 `import` 插件入口**），插件的数据都在这里，**不写在别处**。
+
+也就是说，插件模块的**顶层**代码就能拿到它：
+
+```js
+// src/storage/accounts.js —— 模块顶层，import 期间执行
+import { pluginContext } from 'xiaobot/sdk';
+const store = () => pluginContext().storage.file('accounts');   // ✅ 可用
+```
+
+`onLoad` 及之后更可以直接用 `this.ctx.storage`。
 
 ```js
 this.ctx.dataDir;              // data/<插件ID>/ 绝对路径
@@ -10,6 +20,15 @@ this.dataDir;                  // 同上（Plugin 实例上的门面）
 this.ctx.storage.path;         // 同一个目录
 this.ctx.storage.available;    // 目录是否可用（即 `path !== null`）
 ```
+
+与其它几个插件级目录的关系（全部由框架算好，插件不要自己拼）：
+
+| 目录 | 来源 |
+| --- | --- |
+| `data/<id>/` | `ctx.dataDir` / `ctx.storage.path` |
+| `config/<id>/` | `ctx.configDir` |
+| `temp/<id>/` | `ctx.tempDir`（可随时清空） |
+| 插件包根 | `ctx.pluginDir`（`package.json` / `resources/` 所在） |
 
 目录内容由插件自己组织：
 

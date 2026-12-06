@@ -526,8 +526,9 @@ export const logger: Logger;
  * const prefs = pluginContext().storage.file('prefs');
  * ```
  *
- * 只能在 `onLoad` 之后调用（模块加载期、构造函数里上下文还没挂上）。
- * 未就绪时抛错，不返回 `null`。
+ * 框架在 `import` 插件入口之前就配好身份、路径、`storage`、`timers`、`meta` 与
+ * 账号快照，所以**模块顶层即可用**；`ctx.configs` 例外，它要等插件类的声明，
+ * `onLoad` 起可用。上下文尚未挂上时抛错，不返回 `null`。
  */
 export function pluginContext(): PluginContext;
 
@@ -793,8 +794,10 @@ export interface TimerInfo {
 /**
  * 插件上下文 `this.ctx`
  *
- * 由宿主在 `setup` 阶段注入。规则、定时器、事件分发都在 worker 线程本地执行，
- * 只有需要内核能力的部分（动作调用、出图、存储落库）才走 RPC。
+ * 由宿主在 `load` 阶段注入，**早于 `import` 插件入口**：身份、路径、存储、定时器、
+ * 账号快照、插件元信息在模块顶层就已可用；`configs` 需要插件类的声明，晚一步
+ * （实例建好后、`onLoad` 前）就绪。规则、定时器、事件分发都在 worker 线程本地执行，
+ * 只有需要内核能力的部分（动作调用、出图）才走 RPC。
  */
 export interface PluginContext {
     readonly pluginId: string;
@@ -803,14 +806,22 @@ export interface PluginContext {
     readonly meta: PluginMeta;
     readonly seg: SegmentBuilder;
 
-    /** 热重载闸门：新实例 setup 期间为 false */
+    /**
+     * 事件闸门：`false` 时事件不投递、定时器不触发
+     *
+     * `onStart` 跑完才放开；蓝绿重载的静音启动、`onPause`、`onStop` 期间为 `false`。
+     */
     readonly enabled: boolean;
 
     /** 插件配置目录 `config/<id>/`，首次启动自动创建 */
     readonly configDir: string | null;
     /** 插件数据目录 `data/<id>/`，框架已创建；与 `storage.path` 相同 */
     readonly dataDir: string | null;
-    /** 多文件配置读写 */
+    /** 插件包根目录（含 `package.json` / `config/` / `resources/`） */
+    readonly pluginDir: string | null;
+    /** 插件临时目录 `temp/<id>/`，可随时清空 */
+    readonly tempDir: string | null;
+    /** 多文件配置读写（`onLoad` 起可用） */
     readonly configs: PluginConfig | null;
     /** 全局路径常量（只读），与 SDK 的 `paths` 导出是同一个对象 */
     readonly paths: Paths;
@@ -920,15 +931,22 @@ export class Plugin {
     readonly configDir: string | null;
     /** 插件数据目录 `data/<id>/`，框架已创建 */
     readonly dataDir: string | null;
+    /** 插件包根目录（含 `package.json` / `resources/`） */
+    readonly pluginDir: string | null;
+    /** 插件临时目录 `temp/<id>/`，可随时清空 */
+    readonly tempDir: string | null;
+    /** 多文件配置读写（`onLoad` 起可用） */
     readonly configs: PluginConfig | null;
-    readonly paths: Paths;
+    /** 全局路径常量（与 SDK 的 `paths` 是同一个对象） */
+    readonly paths: Paths | null;
     readonly logger: Logger;
     readonly log: Logger;
-    readonly render: Renderer;
+    /** 图片渲染（需上下文已绑定；构造期为 `null`） */
+    readonly render: Renderer | null;
     /** 消息段构造器，等价于 SDK 的 `seg` */
-    readonly seg: SegmentBuilder;
+    readonly seg: SegmentBuilder | null;
     /** 定时器：回调在本线程执行，`this` 为插件实例 */
-    readonly timers: Timers;
+    readonly timers: Timers | null;
 
     /** 机器人动作门面；多账号时传 `accountId`，不传取第一个在线账号 */
     bot(accountId?: string): Bot | null;
@@ -973,8 +991,8 @@ export interface PluginSpec {
     /**
      * 功能模块
      *
-     * 纯对象，不实例化、没有独立生命周期：把规则 / 处理器 / 定时任务按功能
-     * 分组塞进来即可。规则的处理函数写在模块里（与方法同名），或者在插件类上。
+     * 纯对象，不实例化、没有独立生命周期：把规则 / 处理器按功能分组塞进来即可。
+     * 规则的处理函数写在模块里（与方法同名），或者在插件类上。
      *
      * 想「一个文件一个模块」时用 `loadModules` 一次收齐：
      * `apps: await loadModules('./apps', { base: import.meta.url })`。
@@ -1003,6 +1021,8 @@ export interface PluginSpec {
 export interface PluginApp {
     /** 插件列表里显示的子标题 */
     title?: string;
+    /** 模块描述；插件类没写 `dsc` 时用它 */
+    dsc?: string;
     /** 本模块规则的默认事件类型（优先级低于规则自身的 `event`） */
     event?: string | string[];
     /** 本模块规则的默认优先级（优先级低于规则自身的 `priority`） */

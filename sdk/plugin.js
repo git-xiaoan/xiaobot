@@ -123,9 +123,27 @@ export class Plugin {
         return this.spec.dsc;
     }
 
-    /** 插件数据目录（`config/<id>/`），首次启动自动创建 */
+    /** 插件配置目录（`config/<id>/`），首次启动自动创建 */
     get configDir() {
         return this.ctx?.configDir ?? null;
+    }
+
+    /**
+     * 插件包根目录（含 `package.json` / `config/` / `resources/`）
+     *
+     * 按 `import.meta.url` 自己数 `../` 容易在重构时错位，这里直接用框架给的值。
+     */
+    get pluginDir() {
+        return this.ctx?.pluginDir ?? null;
+    }
+
+    /**
+     * 插件临时目录 `temp/<插件ID>/`，可随时清空
+     *
+     * 下载缓存、中间产物放这里；需要持久化的数据用 `this.dataDir`。
+     */
+    get tempDir() {
+        return this.ctx?.tempDir ?? null;
     }
 
     /**
@@ -205,7 +223,8 @@ export class Plugin {
      * ```
      *
      * 也可以直接渲染 HTML（`render.html`）或本地文件（`render.file`）。
-     */ get render() {
+     */
+    get render() {
         return this.ctx?.render ?? null;
     }
 
@@ -333,7 +352,8 @@ function buildSpec(spec, apps) {
 
     return {
         title: spec.title ?? '',
-        dsc: spec.dsc ?? '',
+        // 模块也可以写描述：类没写时用第一个带描述的模块
+        dsc: spec.dsc ?? apps.find((app) => typeof app?.dsc === 'string' && app.dsc)?.dsc ?? '',
         event: spec.event ?? 'message',
         priority: spec.priority ?? 5000,
         // 插件列表里显示的子标题：类自己的 title 在最前，模块依次排列
@@ -363,8 +383,6 @@ function buildSpec(spec, apps) {
  * @property {string | string[]} [event] 本模块规则的默认事件
  * @property {number} [priority] 本模块规则的默认优先级
  * @property {Array<{ reg: string | RegExp, fnc: string | Function, event?: string, priority?: number }>} [rules]
- * @property {Array<{ cron: string, fnc: string | Function, name?: string }>} [task]
- * @property {Array<{ ms: number, fnc: string | Function, name?: string }>} [interval]
  * @property {Array<{ source: string, target: string }>} [configs]
  * @property {string[]} [provides]
  * @property {string[]} [inject]

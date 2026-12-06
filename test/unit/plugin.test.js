@@ -197,9 +197,9 @@ test('插件数据目录在启动时自动创建，且未声明 configs 时不�
     await manager.enable('t-fixture');
 
     assert.equal(manager.get('t-fixture').state, 'active');
-    const dataDir = manager.dataDirOf('t-fixture');
-    assert.equal(existsSync(dataDir), true, 'config/<id>/ 应被自动创建');
-    assert.equal(dataDir, path.join(configDir, 't-fixture'));
+    const configDirOfFixture = manager.configDirOf('t-fixture');
+    assert.equal(existsSync(configDirOfFixture), true, 'config/<id>/ 应被自动创建');
+    assert.equal(configDirOfFixture, path.join(configDir, 't-fixture'));
 });
 
 test('重复 discover 不会把运行中的插件判成缺依赖', async (t) => {

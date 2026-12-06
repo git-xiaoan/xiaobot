@@ -807,7 +807,7 @@ export default class Fixture extends Plugin {
     await manager.discover();
     await manager.enable('api-fixture');
 
-    assert.equal(manager.dataDirOf('api-fixture'), path.join(configDir, 'api-fixture'));
+    assert.equal(manager.configDirOf('api-fixture'), path.join(configDir, 'api-fixture'));
     const written = await readFile(path.join(configDir, 'api-fixture', 'settings.yaml'), 'utf8');
     assert.match(written, /booted: true/);
 });

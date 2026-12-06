@@ -11,7 +11,7 @@ import { PluginError } from '../../src/shared/errors.js';
  * ```
  */
 export class RuleTable {
-    /** @type {Array<{ index: number, regex: RegExp, handler: Function, event: any, priority: number, seq: number }>} */
+    /** @type {Array<{ index: number, regex: RegExp, handler: Function, event: any, priority: number }>} */
     #entries = [];
     #seq = 0;
 
@@ -36,7 +36,6 @@ export class RuleTable {
             handler,
             event,
             priority: Number.isFinite(Number(priority)) ? Number(priority) : 5000,
-            seq: index,
         };
 
         this.#entries.push(entry);
@@ -100,7 +99,8 @@ function normalizeFilter(filter) {
  * 归一化为不带 `g` 标志的正则
  * （带 `g` 的 `exec` 会记忆 `lastIndex`，同一条消息重复匹配会漏）
  * @param {string | RegExp} reg
- */ function toRegExp(reg) {
+ */
+function toRegExp(reg) {
     if (reg instanceof RegExp) {
         return new RegExp(reg.source, reg.flags.replace('g', ''));
     }

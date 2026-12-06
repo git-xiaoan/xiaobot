@@ -171,8 +171,10 @@ export function setPrefs(id, value) {
 }
 ```
 
-- 返回的是**同一个 `ctx` 对象**（`pluginContext() === this.ctx`）；
-- 只能在 `onLoad` 之后调用：模块加载期、构造函数里上下文还没挂上；
+- 返回的是 `onLoad` 之后与 `this.ctx` **同一个对象**（`pluginContext() === this.ctx`）；
+- **模块顶层就能用**：框架在 `import` 插件之前就把身份、路径、存储、定时器、
+  账号快照、`meta` 备好了（见 [lifecycle.md](./lifecycle.md) 的「加载顺序」）；
+- 唯一晚一步的是 `ctx.configs` —— 它要等插件类声明，`onLoad` 起可用；
 - 未就绪时**抛错**，不返回 `null` —— 避免把「启动顺序错了」伪装成「没有数据」。
 
 一个 worker 线程只有一个插件包，所以它是线程级单例。**同一进程里若同时存在多个运行时**（测试中直接调用 `createRuntime` 会出现），它指向最后创建的那个；生产环境一个 worker 只有一个运行时，不会遇到。

@@ -62,6 +62,10 @@ export default class Hello extends Plugin {
 | 图片渲染 | `this.render` | [render.md](./render.md) |
 | 公开导出清单 | `xiaobot/sdk` | [exports.md](./exports.md) |
 
+> 资源就绪时机见 [lifecycle.md](./lifecycle.md) 的「加载顺序」：框架在 `import` 插件
+> **之前**就配好身份、路径、`storage`、`timers`、账号快照，插件模块顶层即可用；
+> `this.configs` 要等插件类声明，`onLoad` 起可用。
+
 ## 能力全景
 
 ```mermaid

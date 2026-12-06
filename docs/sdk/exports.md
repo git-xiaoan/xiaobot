@@ -7,6 +7,7 @@ Plugin
 Event / Bot / Session
 seg / createSegment / extractText / toAltMessage
 paths
+pluginContext
 logger
 newId / withTimeout / messageOf / truncate / nowSeconds / Semaphore
 ok / fail
@@ -46,7 +47,7 @@ loadModules
 | 子进程 | `this.spawn()` | [lifecycle.md](./lifecycle.md) |
 | 托管清理 | `this.effect()` | [lifecycle.md](./lifecycle.md) |
 | 取会话 | `this.ctx.session(key, opts)` | [event.md](./event.md) |
-| 跨插件服务 | `this.ctx.provide` / `service` | [storage.md](./storage.md) |
+| 跨插件服务 | `this.ctx.provide` / `service` / `hasService` | [storage.md](./storage.md) |
 
 ## 异常类型
 

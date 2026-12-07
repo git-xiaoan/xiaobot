@@ -43,6 +43,39 @@ toAltMessage(message)    // 替代文本，用于某些不支持富文本的平�
 
 **取文本取全部 text 段，不是只有第一段**：一条消息可能因为 @、图片等被拆成多段文本，只取首段会让规则匹配失配。
 
+## 入站媒体：优先读本地缓存
+
+框架会在事件上抛前把入站媒体（图片 / 语音 / 视频 / 文件）下载到 `temp/cache/`，
+并在消息段里补两个字段：
+
+| 字段 | 说明 |
+| --- | --- |
+| `file_path` | 本地副本的**绝对路径** |
+| `file_size` | 字节数 |
+
+`file_id` / 平台扩展字段（如 `qq.url`）是**实现端原值**，框架不改。
+
+**读媒体就优先用 `file_path`**：不必再下载一次，也不依赖实现端是否给了 url
+（OneBot v11 的 `file` 经常只是裸文件名，此时只有本地副本能用）。
+
+```js
+for (const seg of e.message) {
+    if (seg.type !== 'image') continue;
+    const abs = seg.data.file_path;
+    if (!abs) continue; // 未缓存：体积超限、下载失败，或该段不属于媒体类型
+    const bytes = await readFile(abs); // 读之前无需再判断，见下
+}
+```
+
+注意两点：
+
+- `file_path` **可能不存在**：单文件超过 `kernel.cache.max_file_mb`、下载失败、
+  或该适配器不做缓存时都不会有。用它之前先判空。
+- 文件**可能已被修剪删除**：缓存目录按总大小 LRU 淘汰（`kernel.cache.max_mb`），
+  长时间后再读会 `ENOENT`。用之前建议 `existsSync`，失败时提示对方重发。
+
+插件**不要把 `file_path` 写回消息段或当作长期存储**：它指向可随时清空的 `temp/`。
+
 ## 图片发送
 
 渲染出来的 Buffer 转 base64 段：

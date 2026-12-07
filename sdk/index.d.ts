@@ -42,7 +42,15 @@ export const paths: Paths;
 
 // ── 消息段 ───────────────────────────────────────────────────
 
-/** 消息段。`type` 是段类型，`data` 由各段自行定义 */
+/**
+ * 消息段。`type` 是段类型，`data` 由各段自行定义
+ *
+ * 入站媒体（image / voice / video / file）的 `data` 里框架会额外写入：
+ * - `file_path`：本地缓存副本的绝对路径（可能不存在，也可能已被 LRU 修剪删除）
+ * - `file_size`：字节数
+ *
+ * 读媒体优先用 `file_path`，不必再下载一次。`file_id` 等是实现端原值。
+ */
 export interface MessageSegment {
     type: string;
     data: Record<string, unknown>;

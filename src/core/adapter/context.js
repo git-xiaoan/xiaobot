@@ -1,4 +1,5 @@
 import { logger } from '../../shared/logger/logger.js';
+import { connectionIdOf } from '../account/account.js';
 
 /**
  * 适配器 SPI 上下文
@@ -43,9 +44,14 @@ export function createAdapterContext({ adapterId, storage, accounts, adapters, e
                 );
             }
             // 媒体由适配器在 `Adapter.emit()` 里落盘，这里只管上抛
+            // 连接标识按事件身份生成，与账号侧同一规则；无 self 的事件退到实例默认值
+            const self = event?.self;
+            const connectionId =
+                meta.connectionId ??
+                (self?.platform && self?.user_id ? connectionIdOf(adapterId, self) : `${adapterId}-default`);
             return eventBus.publish(event, {
                 adapterId,
-                connectionId: meta.connectionId ?? `${adapterId}-default`,
+                connectionId,
             });
         },
         /**

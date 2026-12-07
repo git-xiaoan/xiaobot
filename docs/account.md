@@ -5,7 +5,9 @@
 - `id`：配置和日志使用的运维别名，例如 `mock` 或 `qq-123`。
 - `self`：规范路由身份 `{ platform, user_id }`，键为 `platform:user_id`。
 - `adapterId`：账号承载的适配器实例。
-- `connectionId`：账号当前绑定的连接。
+- `connectionId`：账号当前绑定的连接，格式 `${adapterId}-${platform}-${user_id}`。
+  事件 `meta.connectionId` 由 `event.self` 按同一规则生成，因此插件可据此把事件与账号对上；
+  无 `self` 的事件退回 `${adapterId}-default`。
 - `status`：`registered` / `online` / `offline` / `degraded`；`online` 属性对 `online` 与 `degraded` 为真。
 
 `AccountManager` 同时维护 `id` 和 `self` 两个索引，所有注册都会检查重复。动作按 `id` 找账号，事件和适配器状态按 `self` 找账号。

@@ -14,6 +14,18 @@ export function accountIdOf(platform, userId) {
 }
 
 /**
+ * 账号绑定的连接标识
+ *
+ * 账号注册与事件上抛共用同一条规则，两边才能对上：
+ * 同一实例下不同账号各一条连接，粒度为账号。
+ * @param {string} adapterId
+ * @param {{ platform: string, user_id: string | number }} self
+ */
+export function connectionIdOf(adapterId, self) {
+    return `${adapterId}-${self.platform}-${self.user_id}`;
+}
+
+/**
  * 账号
  *
  * `self` 是 OneBot v12 的规范身份，参与事件与动作路由；

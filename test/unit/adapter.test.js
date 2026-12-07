@@ -7,6 +7,7 @@ import { Adapter } from '../../src/core/adapter/adapter.js';
 import { AdapterCapabilities } from '../../src/core/adapter/capabilities.js';
 import { AdapterRegistry } from '../../src/core/adapter/registry.js';
 import { createAdapterContext } from '../../src/core/adapter/context.js';
+import { connectionIdOf } from '../../src/core/account/account.js';
 import { registerBuiltinAdapters } from '../../src/adapters/index.js';
 import { ConfigError } from '../../src/shared/errors.js';
 import { RetCode } from '../../src/shared/retcode.js';
@@ -104,8 +105,23 @@ test('注册表接受工厂函数与 { create } 两种形态', () => {
 
 test('重复注册与未知类型都抛错', () => {
     const registry = new AdapterRegistry().register('once', (options) => new Adapter(options));
-    assert.throws(() => registry.register('once', (options) => new Adapter(options)), /重复注册/);
+    assert.throws(
+        () => registry.register('once', (options) => new Adapter(options)),
+        (error) => error instanceof ConfigError && /重复注册/.test(error.message)
+    );
     assert.throws(() => registry.create('missing', { id: 'x', context: null }), ConfigError);
+});
+
+test('能力对象不与传入的数组/对象共享引用', () => {
+    const transports = ['ws-client'];
+    const features = { 'message.delete': true };
+    const caps = new AdapterCapabilities({ transports, features });
+
+    transports.push('ws-server');
+    features['message.delete'] = false;
+
+    assert.deepEqual(caps.transports, ['ws-client'], '外部改数组不应影响能力声明');
+    assert.equal(caps.features['message.delete'], true, '外部改对象不应影响能力声明');
 });
 
 // ── SPI 上下文 ─────────────────────────────────────────────
@@ -144,7 +160,49 @@ test('emit 对未声明的 detail_type 只告警一次', async (t) => {
     assert.equal(warned.length, 1, '同一 detail_type 只提示一次');
     assert.equal(published.length, 2, '告警不影响投递');
     assert.equal(published[0].meta.adapterId, 'demo');
-    assert.equal(published[0].meta.connectionId, 'demo-default');
+    assert.equal(published[0].meta.connectionId, 'demo-default', '无 self 的事件退回实例默认值');
+});
+
+test('emit 的连接标识与账号侧一致（按 self 生成）', async () => {
+    const published = [];
+    const context = createAdapterContext({
+        adapterId: 'demo',
+        storage: { namespaceOf: () => ({}) },
+        accounts: { list: () => [], getBySelf: () => null, setStatus: () => {} },
+        adapters: new Map(),
+        eventBus: { publish: (event, meta) => published.push({ event, meta }) },
+        discoverAccount: () => {},
+    });
+
+    await context.emit({
+        id: 'e1',
+        type: 'message',
+        detail_type: 'group',
+        self: { platform: 'qq', user_id: '111' },
+    });
+
+    // 与 AccountActivation 绑定时生成的 connectionId 相同
+    assert.equal(published[0].meta.connectionId, connectionIdOf('demo', { platform: 'qq', user_id: '111' }));
+    assert.equal(published[0].meta.connectionId, 'demo-qq-111');
+});
+
+test('emit 允许 meta.connectionId 覆盖推导值', async () => {
+    const published = [];
+    const context = createAdapterContext({
+        adapterId: 'demo',
+        storage: { namespaceOf: () => ({}) },
+        accounts: { list: () => [], getBySelf: () => null, setStatus: () => {} },
+        adapters: new Map(),
+        eventBus: { publish: (event, meta) => published.push({ event, meta }) },
+        discoverAccount: () => {},
+    });
+
+    await context.emit(
+        { id: 'e1', type: 'message', detail_type: 'group', self: { platform: 'qq', user_id: '111' } },
+        { connectionId: 'custom-1' }
+    );
+
+    assert.equal(published[0].meta.connectionId, 'custom-1');
 });
 
 // ── 出厂配置与能力声明必须自洽 ────────────────────────────
@@ -186,4 +244,22 @@ test('每个内置适配器的默认 transportKind 都落在自己的声明内',
             `${type} 的默认 transportKind=${adapter.transportKind} 不在声明内`
         );
     }
+});
+
+test('onebot12 的 endpoint：服务端报监听地址，客户端报目标地址', () => {
+    const registry = registerBuiltinAdapters(new AdapterRegistry());
+
+    const server = registry.create('onebot12', {
+        id: 'ob12',
+        config: { transport: 'ws-server', host: '0.0.0.0', port: 6700, path: '/onebot' },
+        context: null,
+    });
+    assert.equal(server.endpoint, '0.0.0.0:6700/onebot');
+
+    const client = registry.create('onebot12', {
+        id: 'ob12',
+        config: { transport: 'ws-client', url: 'ws://127.0.0.1:3001' },
+        context: null,
+    });
+    assert.equal(client.endpoint, 'ws://127.0.0.1:3001');
 });

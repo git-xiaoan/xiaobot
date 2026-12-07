@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { AccountActivation, connectionIdOf } from '../../src/core/account/activation.js';
+import { AccountActivation } from '../../src/core/account/activation.js';
 import { AccountManager } from '../../src/core/account/manager.js';
+import { connectionIdOf } from '../../src/core/account/account.js';
 import { AccountStatus } from '../../src/core/account/status.js';
 import { logger } from '../../src/shared/logger/logger.js';
 

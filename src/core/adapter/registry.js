@@ -19,7 +19,7 @@ export class AdapterRegistry {
         if (typeof type !== 'string' || !type) throw new TypeError('适配器 type 必须是非空字符串');
         const create = typeof factory === 'function' ? factory : factory?.create;
         if (typeof create !== 'function') throw new TypeError(`适配器 ${type} 需要提供 create 方法`);
-        if (this.#factories.has(type)) throw new Error(`适配器 type 重复注册: ${type}`);
+        if (this.#factories.has(type)) throw new ConfigError(`适配器 type 重复注册: ${type}`);
         this.#factories.set(type, create);
         return this;
     }

@@ -34,11 +34,6 @@ export class WsServerTransport {
         return this.#port;
     }
 
-    /** 当前连接数 */
-    get clientCount() {
-        return this.#clients.size;
-    }
-
     /**
      * 启动服务
      * @param {{ onEvent: (event: any) => void }} handlers
@@ -153,15 +148,6 @@ export class WsServerTransport {
         if (request.self) payload.self = request.self;
         ws.send(JSON.stringify(payload));
         return promise;
-    }
-
-    /** 向所有连接广播事件 */
-    broadcast(event) {
-        const text = JSON.stringify(event);
-        for (const ws of this.#clients.keys()) {
-            if (ws.readyState === WebSocket.OPEN) ws.send(text);
-        }
-        return this.#clients.size;
     }
 
     async stop() {

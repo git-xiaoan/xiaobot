@@ -5,20 +5,11 @@
  * 纯策略：不持有连接、不感知协议，由 `App` 在正确时机调用。
  */
 
-import { accountIdOf } from './account.js';
+import { accountIdOf, connectionIdOf } from './account.js';
 import { AccountStatus } from './status.js';
 import { messageOf } from '../../shared/util.js';
 import { isRecord, normalizeOwners } from '../../shared/validate.js';
 import { logger } from '../../shared/logger/logger.js';
-
-/**
- * 账号绑定的连接标识
- * @param {string} adapterId
- * @param {{ platform: string, user_id: string }} self
- */
-export function connectionIdOf(adapterId, self) {
-    return `${adapterId}-${self.platform}-${self.user_id}`;
-}
 
 export class AccountActivation {
     #accounts;

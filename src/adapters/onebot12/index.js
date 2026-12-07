@@ -44,15 +44,20 @@ import { messageOf } from '../../shared/util.js';
         });
     }
 
-    /** 当前连接数（仅 ws-server / webhook 有意义） */
-    get connectionCount() {
-        if (this.#transport instanceof WsServerTransport) return this.#transport.clientCount;
-        return this.#transport ? 1 : 0;
-    }
-
     /** 服务端传输的实际监听端口（ws-server / webhook） */
     get listeningPort() {
         return this.#transport?.actualPort ?? null;
+    }
+
+    /** 端点：服务端传输报实际监听地址，客户端传输报目标地址 */
+    get endpoint() {
+        const config = this.config ?? {};
+        if (this.transportKind === Transport.WS_SERVER || this.transportKind === Transport.WEBHOOK) {
+            const port = this.listeningPort ?? config.port ?? '';
+            const path = typeof config.path === 'string' ? config.path : '';
+            return `${config.host ?? '0.0.0.0'}:${port}${path}`;
+        }
+        return typeof config.url === 'string' ? config.url : '';
     }
 
     /**

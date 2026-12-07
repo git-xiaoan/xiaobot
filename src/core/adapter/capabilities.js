@@ -23,9 +23,9 @@ export class AdapterCapabilities {
          * 平台原生适配器用平台自己的名字（`polling` / `gateway`），
          * OneBot 系用 OneBot Connect 的四种，见 `transport.js`。
          */
-        this.transports = options.transports ?? [];
+        this.transports = [...(options.transports ?? [])];
         /** 平台特性开关，如 message.edit */
-        this.features = options.features ?? {};
+        this.features = { ...(options.features ?? {}) };
     }
 
     /** 是否支持某动作 */

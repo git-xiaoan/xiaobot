@@ -266,6 +266,11 @@ export class App {
                 continue;
             }
 
+            // 纯入站适配器可以没有动作，但漏声明会导致运行期全部 10002，启动时提示一句
+            if (!adapter.capabilities.actions.size) {
+                this.logger.warn(`${name}（${options.type}）未声明任何动作，出站动作都会返回 10002`);
+            }
+
             this.adapters.set(name, adapter);
         }
 

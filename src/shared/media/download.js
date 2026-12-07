@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { logger } from '../logger/logger.js';
 
 /**
@@ -56,12 +57,19 @@ export async function downloadUrl(url, { timeoutMs = 15_000, maxBytes = 0 } = {}
     }
 }
 
-/** `file://` 或绝对路径 → 本地路径 */
+/**
+ * `file://` 或绝对路径 → 本地路径
+ *
+ * Windows 上 `file:///D:/x` 手工切片会得到 `/D:/x`，`path.resolve` 会把它变成
+ * `D:\D:\x`。`fileURLToPath` 会按平台还原成正确的 `D:/x`。
+ * @param {unknown} raw
+ * @returns {string | null}
+ */
 export function localPathOf(raw) {
     if (typeof raw !== 'string' || !raw) return null;
     if (raw.startsWith('file://')) {
         try {
-            return decodeURIComponent(raw.slice('file://'.length));
+            return fileURLToPath(raw);
         } catch {
             return null;
         }

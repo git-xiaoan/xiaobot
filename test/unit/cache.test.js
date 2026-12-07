@@ -2,9 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { makeTempDir } from '../helpers/temp-dir.js';
 import { MediaCache } from '../../src/shared/media/cache.js';
-import { decodeInline } from '../../src/shared/media/download.js';
+import { decodeInline, localPathOf } from '../../src/shared/media/download.js';
 import { sniffExt } from '../../src/shared/media/sniff.js';
 import { Adapter } from '../../src/core/adapter/adapter.js';
 import { toLogText, relativePathOf } from '../../src/shared/message/message.js';
@@ -221,6 +222,17 @@ test('decodeInline 解码 base64:// 与 data: URL', () => {
     assert.equal(decodeInline(`data:image/png;base64,${payload}`)?.length, PNG.length);
     assert.equal(decodeInline('https://x/a.png'), null, '非内嵌形态返回 null');
     assert.equal(decodeInline(''), null);
+});
+
+test('file:// URL 按平台还原成本地路径', () => {
+    const target = path.join(ROOT, 'temp', 'cache', 'a.png');
+    // pathToFileURL 生成标准形式：Windows 是 file:///D:/...，不能手工切掉前缀
+    const url = pathToFileURL(target).href;
+
+    assert.equal(path.resolve(localPathOf(url)), path.resolve(target), '往返必须一致');
+    assert.equal(localPathOf(path.join(ROOT, 'a.png')), path.join(ROOT, 'a.png'), '绝对路径原样返回');
+    assert.equal(localPathOf('rel/a.png'), null, '相对路径不认');
+    assert.equal(localPathOf('file://'), null, '非法 URL 返回 null');
 });
 
 test('sniffExt 按魔数识别常见类型', () => {

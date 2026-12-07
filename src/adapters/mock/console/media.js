@@ -1,5 +1,6 @@
 import { readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { decodeInline, downloadUrl } from '../../../shared/media/download.js';
 import { extFromUrl, sniffExt } from '../../../shared/media/sniff.js';
 import { ROOT } from '../../../shared/paths.js';
@@ -145,7 +146,7 @@ function extOf(source) {
 function localPathOf(source) {
     if (/^file:\/\//i.test(source)) {
         try {
-            return decodeURIComponent(source.slice('file://'.length));
+            return fileURLToPath(source);
         } catch {
             return '';
         }

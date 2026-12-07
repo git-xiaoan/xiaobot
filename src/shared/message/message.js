@@ -2,6 +2,7 @@ import path from 'node:path';
 import { ActionError } from '../errors.js';
 import { RetCode } from '../retcode.js';
 import { ROOT } from '../paths.js';
+import { localPathOf } from '../media/download.js';
 import { createSegment, segmentAlt, validateSegment } from './segment.js';
 
 /**
@@ -107,8 +108,8 @@ function localFileOf(data) {
     if (typeof data.file_path === 'string' && data.file_path) return data.file_path;
     const candidate = data.file_id;
     if (typeof candidate !== 'string' || !candidate) return null;
-    if (candidate.startsWith('file://')) return decodeURIComponent(candidate.slice('file://'.length));
-    return path.isAbsolute(candidate) ? candidate : null;
+    // `file://` 的平台差异由 localPathOf 处理（Windows 不能直接切片）
+    return localPathOf(candidate);
 }
 
 /** 提取全部纯文本 */

@@ -2,6 +2,7 @@ import { Bot } from '../core/account/bot.js';
 import { Event } from '../event/event.js';
 import { TriggerPriority } from '../event/trigger-table.js';
 import { extractText } from '../shared/message/message.js';
+import { ConfigError } from '../shared/errors.js';
 import { logger } from '../shared/logger/logger.js';
 /**
  * 内核指令注册表
@@ -29,6 +30,8 @@ export class CommandRegistry {
         if (typeof handler !== 'function') {
             throw new TypeError(`指令 ${key} 的 handler 必须是函数`);
         }
+        // 同名静默覆盖会让 /help 列出两条却只有一条生效，按代码写错处理
+        if (this.#commands.has(key)) throw new ConfigError(`指令重复注册: ${key}`);
         this.#commands.set(key, { name: key, handler });
         return this;
     }

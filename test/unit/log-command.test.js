@@ -176,6 +176,16 @@ test('上限取自所属适配器的 message_max_chars', () => {
     assert.equal(maxCharsOf(session), 1000);
 });
 
+test('实例已被摘掉时回落到保守上限，不抛 TypeError', () => {
+    // 账号仍在表里但实例启动失败被删：/log 不该直接崩
+    const session = {
+        account: { adapterId: 'ghost' },
+        app: { config: { instances: {} } },
+    };
+
+    assert.equal(maxCharsOf(session), 4000);
+});
+
 test('当天文件为空时回退到最近的滚动文件', (t) => {
     const dir = makeDir(t);
     const today = path.join(dir, 'xiaobot.log');

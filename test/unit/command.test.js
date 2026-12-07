@@ -132,6 +132,16 @@ test('指令解析：只认斜线开头的英文名', () => {
     assert.equal(CommandRegistry.parse('/9plugin'), null);
 });
 
+test('指令名重复注册时报错，不静默覆盖', () => {
+    const registry = new CommandRegistry();
+    registry.register({ name: 'once', handler: () => {} });
+    assert.throws(
+        () => registry.register({ name: 'once', handler: () => {} }),
+        (error) => error.name === 'ConfigError' && /重复注册/.test(error.message)
+    );
+    assert.equal(registry.size, 1, '重复项不该改变注册表');
+});
+
 test('同一适配器的两个机器人账号各自认自己的主人', async () => {
     // QQ 适配器上挂 A、B 两个机器人账号，主人完全独立
     const { say, sent } = await setup({

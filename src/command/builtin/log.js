@@ -115,7 +115,10 @@ export function readLatest(maxChars, dir = LOGS_DIR) {
  */
 export function maxCharsOf(session) {
     const { account, app } = session;
-    return app.config.instances[account.adapterId].message_max_chars;
+    // 实例可能因启动失败被摘掉（账号仍在表里），回落到保守值而不是抛 TypeError
+    const instance = app.config.instances?.[account.adapterId];
+    const limit = instance?.message_max_chars;
+    return Number.isInteger(limit) && limit > 0 ? limit : 4000;
 }
 
 /**

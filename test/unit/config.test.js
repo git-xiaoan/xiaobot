@@ -4,7 +4,7 @@ import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { loadConfig, readLayers } from '../../src/core/config/reader.js';
 import { collectErrors, deepMerge, normalize, substituteEnv } from '../../src/core/config/schema.js';
-import { Config } from '../../src/core/config/config.js';
+import { Config, CONFIG_PLANS } from '../../src/core/config/config.js';
 import { isValidPlatform } from '../../src/shared/validate.js';
 import { makeTempDir } from '../helpers/temp-dir.js';
 import { DEFAULTS_DIR, PLUGINS_DIR } from '../../src/shared/paths.js';
@@ -433,6 +433,42 @@ test('适配器默认值按类型名合并，实例继承后可逐字段覆盖',
         platform: 'mock', // 单账号实例从账号推导
         message_max_chars: 4000, // 由适配器默认值提供，框架不兜底
     });
+});
+
+test('用户层适配器文件是旧副本（缺新默认字段）时，不丢弃整份配置', async () => {
+    const { defaults, user } = await fakeProject('cfg-stale-');
+
+    // 默认层随代码升级，新增了 message_max_chars
+    await write(defaults, 'adapters/mock.yaml', 'console: true\nmessage_max_chars: 4000\n');
+    // 用户层是很早以前复制的快照，没有这个字段
+    await write(user, 'adapters/mock.yaml', 'console: false\n');
+    await write(
+        user,
+        'accounts.yaml',
+        ['- type: mock', '  accounts:', '      - platform: mock', "        user_id: '1'", ''].join('\n')
+    );
+
+    const { value, warnings } = await loadWithFallback(defaults, user);
+
+    assert.deepEqual(warnings, [], '不能因为用户层缺字段就降级');
+    assert.equal(value.instances.mock.message_max_chars, 4000, '默认层补齐缺失字段');
+    assert.equal(value.instances.mock.console, false, '用户层仍然覆盖');
+    assert.equal(value.accounts.length, 1, '实例与账号都要保留');
+});
+
+test('Config 的读盘方案必须让默认层打底（只读用户层会漏掉新增默认字段）', async () => {
+    // 这里断言的是「层组合」本身：漏一层不会报错，只会静默丢配置。
+    const [normal, fallback] = CONFIG_PLANS;
+    assert.deepEqual(
+        normal.map((layer) => layer.slot),
+        ['defaults', 'user'],
+        '正常路径：默认层打底 + 用户层覆盖'
+    );
+    assert.deepEqual(
+        fallback.map((layer) => layer.slot),
+        ['defaults'],
+        '用户层写坏时只用默认层'
+    );
 });
 
 test('同一类型可开多个实例，用 name 区分', async () => {

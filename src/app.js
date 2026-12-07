@@ -178,6 +178,12 @@ export class App {
             this.logger.debug(`用户层文件：${relative.join(', ')}`);
         }
 
+        // 默认层新增的字段已补写到用户文件末尾：告诉用户去看了才知道有这些新配置
+        const backfilled = this.config?.backfilled ?? [];
+        if (backfilled.length) {
+            this.logger.warn(`用户配置已补齐新增的默认字段（已追加到文件末尾）：${backfilled.join(', ')}`);
+        }
+
         for (const file of sources.unknownModules ?? []) {
             this.logger.warn(`未识别的模块文件 ${file}（疑似拼写错误，已忽略）`);
         }

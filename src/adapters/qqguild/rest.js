@@ -134,9 +134,9 @@ export class QqGuildRest {
 
         const expiresIn = Number(data.expires_in);
         const ttl = Number.isFinite(expiresIn) && expiresIn > 0 ? expiresIn : 7200;
-        // 提前 60 秒刷新，避免临界时刻拿到过期 token
+        // 提前 60 秒刷新；有效期不足 60 秒时不把缓存期拉长到 60 秒（那会让过期 token 被当有效）
         this.#token = String(token);
-        this.#expiresAt = Date.now() + Math.max(60, ttl - 60) * 1000;
+        this.#expiresAt = Date.now() + Math.max(0, ttl - 60) * 1000;
         return this.#token;
     }
 

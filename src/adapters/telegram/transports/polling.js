@@ -18,6 +18,8 @@ export class PollingTransport {
     #controller = null;
     #stopped = false;
     #offset = 0;
+    /** 退避等待的取消函数：stop() 时立即唤醒，不等 interval 走完 */
+    #wake = null;
 
     /**
      * @param {{ rest: any, timeout?: number, limit?: number, interval?: number }} options
@@ -90,11 +92,25 @@ export class PollingTransport {
         }
     }
 
+    /**
+     * 退避等待；`stop()` 会提前唤醒，避免优雅退出被 interval 拖住
+     * @param {number} ms
+     */
     #sleep(ms) {
         if (ms <= 0) return Promise.resolve();
         return new Promise((resolve) => {
-            const timer = setTimeout(resolve, ms);
+            let done = false;
+            const finish = () => {
+                if (done) return;
+                done = true;
+                if (timer) clearTimeout(timer);
+                // 只清自己那一份，避免误清后一次退避登记的唤醒函数
+                if (this.#wake === finish) this.#wake = null;
+                resolve();
+            };
+            const timer = setTimeout(finish, ms);
             timer.unref?.();
+            this.#wake = finish;
         });
     }
 
@@ -102,6 +118,8 @@ export class PollingTransport {
         this.#stopped = true;
         this.#controller?.abort();
         this.#controller = null;
+        // 打断退避等待：否则 interval 配得大时 stop 要等它走完
+        this.#wake?.();
 
         const loop = this.#loop;
         this.#loop = null;

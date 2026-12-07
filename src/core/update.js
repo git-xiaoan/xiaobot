@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { behind, pull, stash } from '../shared/git.js';
 import { ROOT, TEMP_DIR } from '../shared/paths.js';
+import { messageOf } from '../shared/util.js';
 import { logger } from '../shared/logger/logger.js';
 
 /**
@@ -207,6 +208,10 @@ export function startUpdater(options = {}) {
         detached: true,
         stdio: 'ignore',
         windowsHide: true,
+    });
+    // spawn 失败是异步事件：不监听就是未捕获异常，会直接打崩内核进程
+    child.on('error', (error) => {
+        logger.error(`拉起重启助手失败: ${messageOf(error)}`);
     });
     child.unref();
 

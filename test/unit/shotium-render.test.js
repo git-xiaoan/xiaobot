@@ -16,7 +16,7 @@ const REPO_ROOT = fileURLToPath(new URL('../../', import.meta.url));
  * shotium 渲染测试
  *
  * 引擎由主进程持有（`src/core/render/shotium.js`），插件侧只负责把 HTML 落盘后请求截图。
- * 引擎是 `@shotkit/shotium` 的原生内核，不依赖系统浏览器，因此没有 skip 分支——
+ * 引擎是 `@pixel.js/shotium` 的原生内核，不依赖系统浏览器，因此没有 skip 分支——
  * 平台二进制缺失时应当直接失败（那是部署问题，不能被跳过掩盖）。
  */
 

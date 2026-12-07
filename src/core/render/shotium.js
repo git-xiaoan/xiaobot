@@ -1,7 +1,7 @@
 /**
  * shotium 引擎（主进程唯一实例）
  *
- * 引擎是 `@shotkit/shotium`：裁掉 V8 的 Chromium 内核，以 Node-API 跑在本进程里。
+ * 引擎是 `@pixel.js/shotium`：裁掉 V8 的 Chromium 内核，以 Node-API 跑在本进程里。
  * Blink 每进程只能初始化一次且不可撤销，而 worker 线程共享同一进程，
  * 因此引擎必须由主进程唯一持有 —— 插件在 worker 里通过 RPC 借用。
  *
@@ -18,14 +18,14 @@ import { ShotiumError } from '../../shared/errors.js';
 let enginePromise = null;
 
 function engine() {
-    enginePromise ??= import('@shotkit/shotium')
+    enginePromise ??= import('@pixel.js/shotium')
         .then((mod) => mod.default ?? mod)
         .catch((error) => {
             enginePromise = null;
             throw new ShotiumError(
-                `无法加载 @shotkit/shotium：${error.message}\n` +
-                    '请执行 pnpm add @shotkit/shotium，并确认已装上本平台的二进制包' +
-                    '（@shotkit/shotium-<平台>-<架构>）。',
+                `无法加载 @pixel.js/shotium：${error.message}\n` +
+                    '请执行 pnpm add @pixel.js/shotium，并确认已装上本平台的二进制包' +
+                    '（@pixel.js/shotium-<平台>-<架构>）。',
                 { cause: error }
             );
         });
@@ -47,10 +47,19 @@ const MAX_PAGE_HEIGHT = 20_000;
 export class Shotium {
     /** @type {any | null} 已启动的引擎模块 */
     #engine = null;
+    /** @type {Promise<any> | null} 启动中的引擎：并发首次调用只启动一次 */
+    #starting = null;
+    /** 工作集是否已回收（引擎仍在，下次出图只付页面恢复的成本） */
+    #released = false;
 
     /** 引擎是否已就绪 */
     get ready() {
         return this.#engine !== null;
+    }
+
+    /** 内存是否已空闲回收（引擎未卸载） */
+    get released() {
+        return this.#released;
     }
 
     /**
@@ -102,25 +111,61 @@ export class Shotium {
         }
     }
 
+    /**
+     * 回收内存（同步）
+     *
+     * 引擎不卸载，只把工作集还给系统：下次出图以几毫秒的缺页换回，
+     * 比 `close()` 后重新启动便宜得多，也没有跨 await 的竞态窗口。
+     * @returns {boolean} 本次是否真的回收了
+     */
+    releaseMemory() {
+        const native = this.#engine;
+        if (!native || this.#released) return false;
+        try {
+            native.releaseMemory({ releaseWorkingSet: true });
+            this.#released = true;
+            return true;
+        } catch {
+            return false;
+        }
+    }
+
     /** 停掉引擎，把可重建的内存还给系统（下次 `capture` 自动重启） */
     async close() {
         const native = this.#engine;
         if (!native) return;
         this.#engine = null;
+        this.#released = false;
         await native.stop();
     }
 
     /** 启动引擎（幂等）。关闭 HTTP 缓存：模板资源都在本地，开着只会留无用文件 */
     async #start() {
-        if (this.#engine) return this.#engine;
-        const native = await engine();
-        try {
-            native.start({ cacheDir: null });
-        } catch (error) {
-            throw new ShotiumError(`shotium 引擎启动失败：${error.message}`, { cause: error });
+        if (this.#engine) {
+            // 引擎已加载但可能处于回收状态：接下来的出图会把页面重新换入
+            this.#released = false;
+            return this.#engine;
         }
-        this.#engine = native;
-        return native;
+        // 首次启动可能很慢；并发请求共享同一次启动，不重复初始化原生引擎
+        if (!this.#starting) {
+            const starting = (async () => {
+                const native = await engine();
+                try {
+                    native.start({ cacheDir: null });
+                } catch (error) {
+                    throw new ShotiumError(`shotium 引擎启动失败：${error.message}`, { cause: error });
+                }
+                this.#engine = native;
+                this.#released = false;
+                return native;
+            })();
+            this.#starting = starting;
+            const clear = () => {
+                if (this.#starting === starting) this.#starting = null;
+            };
+            starting.then(clear, clear);
+        }
+        return this.#starting;
     }
 }
 

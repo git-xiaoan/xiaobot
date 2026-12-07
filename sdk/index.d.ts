@@ -425,7 +425,7 @@ export interface RenderOptions {
 /**
  * 渲染器（shotium）
  *
- * 内置精简版 Chromium 内核（Blink + Skia，无 V8），随 `@shotkit/shotium` 分发，
+ * 内置精简版 Chromium 内核（Blink + Skia，无 V8），随 `@pixel.js/shotium` 分发，
  * 不需要系统安装浏览器；模板里的 `<script>` 不会执行。
  *
  * 引擎由框架主进程唯一持有（每进程只能有一个 Blink），插件这一侧只负责

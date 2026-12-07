@@ -1,6 +1,6 @@
 # 渲染模块（`this.render`）
 
-渲染引擎是 `@shotkit/shotium`：裁掉 V8 的 Chromium 内核（Blink 布局 + Skia 光栅化 + 字体与图片解码 + 网络栈），以 Node-API 运行。
+渲染引擎是 `@pixel.js/shotium`：裁掉 V8 的 Chromium 内核（Blink 布局 + Skia 光栅化 + 字体与图片解码 + 网络栈），以 Node-API 运行。
 
 ## 架构：引擎在主进程，插件借用
 
@@ -96,7 +96,7 @@ if (img) {
 }
 ```
 
-若抛错提示找不到二进制，检查本平台的可选依赖是否装上（`@shotkit/shotium-<平台>-<架构>`）。
+若抛错提示找不到二进制，检查本平台的可选依赖是否装上（`@pixel.js/shotium-<平台>-<架构>`）。
 
 ## 资源组织
 

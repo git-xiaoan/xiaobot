@@ -66,6 +66,19 @@ export async function updateFrame(session, deps = {}) {
 
             // 先回执再让位：进程被停掉后已经发不出消息了
             await session.reply(result.summary);
+
+            // 代码已落地；proc 模式必须能让出进程，否则助手拉不起新进程，
+            // 旧进程会跟新进程抢单实例锁。先检查再拉起助手，不能先拉起再报错。
+            const pm2 = process.env.pm_id !== undefined;
+            if (!pm2 && !leave) {
+                // 强制更新已备份过本地改动，即使不重启也要告诉用户去哪找回
+                if (result.stashed) {
+                    await session.reply('本地改动已备份到 git stash（git stash list 可查看）');
+                }
+                await session.reply('代码已更新，但当前环境不支持自动重启，请手动重启');
+                return;
+            }
+
             // 强制更新备份过本地改动：告知 stash 位置，否则用户不知道去哪找回
             if (result.stashed) {
                 await session.reply('本地改动已备份到 git stash（git stash list 可查看）');
@@ -88,10 +101,6 @@ export async function updateFrame(session, deps = {}) {
             // 其余情况助手要先拉起新进程，旧进程必须先消失，否则会互相抢单实例锁。
             if (handled.mode === 'pm2') return;
 
-            if (!leave) {
-                await session.reply('当前环境不支持自动重启，需手动重启');
-                return;
-            }
             await leave('收到 /update：交由重启助手接管');
         } finally {
             probing.release();

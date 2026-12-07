@@ -128,6 +128,7 @@ test('框架更新：把触发位置交给助手，重启后在原处告知', as
             received = options;
             return { mode: 'pm2', pid: 4321 };
         },
+        exit: async () => {},
     });
     await whenIdle();
 
@@ -153,6 +154,7 @@ test('框架更新：私聊触发的位置也记会话键', async (t) => {
             received = options;
             return { mode: 'pm2', pid: 4321 };
         },
+        exit: async () => {},
     });
     await whenIdle();
 
@@ -181,7 +183,7 @@ test('框架更新：proc 模式拉起助手后让出进程', async (t) => {
     assert.deepEqual(session.replies, ['共 3 个提交待更新（main）', '已完成更新，正在重启.....']);
 });
 
-test('框架更新：proc 模式下没有退出实现时明确提示', async (t) => {
+test('框架更新：proc 模式下没有退出实现时不拉起助手', async (t) => {
     let started = 0;
     const session = fakeSession();
     t.after(() => whenIdle());
@@ -196,7 +198,8 @@ test('框架更新：proc 模式下没有退出实现时明确提示', async (t)
     });
     await whenIdle();
 
-    assert.equal(started, 1);
+    // 不能先拉起助手再报「不支持自动重启」：助手没人能接管
+    assert.equal(started, 0, '无法让出进程时不应拉起助手');
     assert.match(session.replies.at(-1), /不支持自动重启/);
 });
 
@@ -291,6 +294,7 @@ test('框架更新：拉取成功但重启没触发时明确告知，不让代�
         start: () => {
             throw new Error('spawn 失败');
         },
+        exit: async () => {},
     });
     await whenIdle();
 
@@ -314,6 +318,7 @@ test('框架更新：/update -f 把 force 交给拉取，并告知备份位置',
             return checked({ stashed: true, summary: '共 2 个提交待更新（main）' });
         },
         start: () => ({ mode: 'pm2' }),
+        exit: async () => {},
     });
     await whenIdle();
 
@@ -334,6 +339,7 @@ test('框架更新：强制更新没产生备份时不提 stash', async (t) => {
         force: true,
         pull: async () => checked({ stashed: false, summary: '共 1 个提交待更新（main）' }),
         start: () => ({ mode: 'pm2' }),
+        exit: async () => {},
     });
     await whenIdle();
 

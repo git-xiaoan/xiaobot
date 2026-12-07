@@ -212,7 +212,7 @@ importers:
 
   .:
     dependencies:
-      '@shotkit/shotium':
+      '@pixel.js/shotium':
         specifier: ^0.13.0
         version: 0.13.0
       cron-parser:
@@ -377,10 +377,6 @@ packages:
 
   '@pm2/pm2-version-check@1.0.4':
     resolution: {integrity: sha512-SXsM27SGH3yTWKc2fKR4SYNxsmnvuBQ9dd6QHtEWmiZ/VqaOYPAIlS8+vMcn27YLtAEBGvNRSh3TPNvtjZgfqA==}
-
-  '@shotkit/shotium@0.13.0':
-    resolution: {integrity: sha512-0XyA88u5nqXyd24KDFl7UoJiSo0WQ0VdzcGd1kf2ylMFoQFZyI0JUNIE8TbcoJby6xhqXe5EoJxiDWn+prc0vQ==}
-    engines: {node: '>=18'}
 
   '@types/esrecurse@4.3.1':
     resolution: {integrity: sha512-xJBAbDifo5hpffDBuHl0Y8ywswbiAp/Wi7Y/GtAgSlZyIABppyurxVueOPE8LUQOxdlgi6Zqce7uoEpqNTeiUw==}
@@ -979,10 +975,6 @@ snapshots:
       debug: 4.4.3(supports-color@7.2.0)
     transitivePeerDependencies:
       - supports-color
-
-  '@shotkit/shotium@0.13.0':
-    dependencies:
-      '@pixel.js/shotium': 0.13.0
 
   '@types/esrecurse@4.3.1': {}
 

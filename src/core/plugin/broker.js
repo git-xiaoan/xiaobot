@@ -25,9 +25,12 @@ export class ServiceBroker {
         const existing = this.#services.get(name);
         // 蓝绿重载期间新旧两代同时在线：同一插件的新代次直接接管
         if (existing && existing.host !== host && existing.pluginId !== host.pluginId) {
-            throw new PluginError(`插件服务 ${name} 已由 ${existing.pluginId} 提供，${host.pluginId} 不能重复注册`);
+            throw new PluginError(
+                `插件服务 ${name} 已由 ${existing.pluginId} 提供，${host.pluginId} 不能重复注册`,
+                { code: 'ERR_SERVICE_CONFLICT' }
+            );
         }
-        this.#services.set(name, { host, pluginId: host.pluginId, methods: [...methods] });
+        this.#services.set(name, { host, pluginId: host.pluginId, methods: [...new Set(methods)] });
     }
 
     unregister(host, name) {

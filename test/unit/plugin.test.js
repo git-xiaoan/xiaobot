@@ -15,7 +15,18 @@ import { waitFor } from '../helpers/adapter-harness.js';
 const tempDirs = [];
 
 /** 本文件用到的插件 ID：数据会在磁盘留存，跑前跑后都要清 */
-const IDS = ['t-fixture', 't-multi', 't-provider', 't-consumer', 't-pausable', 't-pausehook', 't-gate', 't-timerfile'];
+const IDS = [
+    't-fixture',
+    't-multi',
+    't-provider',
+    't-consumer',
+    't-pausable',
+    't-pausehook',
+    't-gate',
+    't-timerfile',
+    't-dup-a',
+    't-dup-b',
+];
 
 test.before(async () => {
     await removePluginStorage(...IDS);
@@ -864,6 +875,54 @@ test('重新扫盘后宿主清单跟着换', async (t) => {
     const instance = manager.get('t-fixture');
     assert.equal(instance.manifest.version, '2.0.0');
     assert.equal(instance.host.manifest.version, '2.0.0', '宿主不应留着旧清单');
+});
+
+test('两个插件抢同一服务名时，后注册的直接失败且不重试', async (t) => {
+    const dir = await makePluginTempDir('plugin-conflict-');
+    tempDirs.push(dir);
+    for (const id of ['t-dup-a', 't-dup-b']) {
+        const pluginDir = path.join(dir, id);
+        await mkdir(path.join(pluginDir, 'src'), { recursive: true });
+        await writeFile(
+            path.join(pluginDir, 'package.json'),
+            JSON.stringify({ name: id, version: '1.0.0', type: 'module', main: 'src/index.js' })
+        );
+        await writeFile(
+            path.join(pluginDir, 'src/index.js'),
+            `
+import { Plugin } from 'xiaobot/sdk';
+export default class Dup extends Plugin {
+    constructor() { super({ title: '${id}', provides: ['service:dup'] }); }
+    async onLoad() { this.ctx.provide('service:dup', { ping: () => '${id}' }); }
+}
+`
+        );
+    }
+
+    const manager = new PluginManager({
+        dirs: [dir],
+        logger: null,
+        eventBus: new EventBus(),
+        dispatcher: { call: async () => ({ status: 'ok' }) },
+        accounts: new AccountManager(),
+        retry: { attempts: 3, baseDelayMs: 20, maxDelayMs: 50 },
+    });
+    t.after(async () => {
+        await manager.shutdown();
+        await rm(dir, { recursive: true, force: true });
+    });
+
+    await manager.discover();
+
+    await manager.enable('t-dup-a');
+    assert.equal(manager.get('t-dup-a').state, 'active');
+
+    await assert.rejects(() => manager.enable('t-dup-b'), /启用失败/);
+    const later = manager.get('t-dup-b');
+    assert.equal(later.state, 'failed');
+    assert.match(later.error, /已由 t-dup-a 提供/);
+    assert.equal(later.exhausted, true, '服务名冲突不重试');
+    assert.equal(manager.get('t-dup-a').state, 'active', '先注册的不受影响');
 });
 
 test.after(async () => {

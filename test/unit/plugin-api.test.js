@@ -825,6 +825,11 @@ test('插件 ID 就是 package.json 的 name，不做任何裁剪', async (t) =>
     assert.match(validatePluginId(''), /不能为空/);
     assert.equal(validatePluginId('demo'), null);
 
+    // 与 config/ 下框架占用的名字冲突（如 adapters 会与适配器默认层同目录）
+    for (const reserved of ['kernel', 'accounts', 'plugin', 'adapters']) {
+        assert.match(validatePluginId(reserved), /保留名/, `${reserved} 应被拒绝`);
+    }
+
     const source = `
 import { Plugin } from 'xiaobot/sdk';
 export default class Fixture extends Plugin {

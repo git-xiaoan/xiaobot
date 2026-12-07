@@ -2,6 +2,7 @@ import { readFile, readdir, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { ConfigError } from '../../shared/errors.js';
 import { logger } from '../../shared/logger/logger.js';
+import { RESERVED_CONFIG_DIRS } from '../config/modules.js';
 
 /**
  * 插件清单
@@ -80,6 +81,10 @@ export function validatePluginId(id) {
     }
     if (!ID_PATTERN.test(id)) {
         return `插件 ID 只能包含字母、数字、下划线、短横线与点（当前为 ${id}）`;
+    }
+    // 插件 ID 同时是 config/<id>/ 目录名，不能与框架占用的名字冲突
+    if (RESERVED_CONFIG_DIRS.includes(id)) {
+        return `插件 ID 不能使用 config/ 下的保留名: ${id}（会与框架配置目录冲突）`;
     }
     return null;
 }

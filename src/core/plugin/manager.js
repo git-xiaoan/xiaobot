@@ -382,6 +382,13 @@ export class PluginManager {
 
         if (this.#disposed || instance.exhausted) return;
 
+        // 服务名冲突不是瞬时故障：重试必然再次撞上同一个占用者，直接停在 failed
+        if (error?.code === 'ERR_SERVICE_CONFLICT') {
+            instance.exhausted = true;
+            logger.error(`插件 ${instance.id} 因服务名冲突停止启动: ${instance.error}`);
+            return;
+        }
+
         const { attempts, baseDelayMs, maxDelayMs } = this.#retryOptions;
         if (instance.retries >= attempts) {
             instance.exhausted = true;

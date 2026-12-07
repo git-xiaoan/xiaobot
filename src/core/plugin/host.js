@@ -47,6 +47,8 @@ export class PluginHost {
     #resumeTimer = null;
     /** 是否由自己发起的终止：非预期退出（含 code=0）都当崩溃 */
     #terminating = false;
+    /** setup 期间的服务注册冲突：留给 setup() 结束后抛出 */
+    #serviceError = null;
     /** 上一次下发给插件的账号快照版本，避免每条事件重复序列化全部账号 */
     #accountsRevision = -1;
     #declared = {
@@ -161,6 +163,12 @@ export class PluginHost {
 
     async setup() {
         const declared = await this.#call('setup', this.#resources());
+        // 服务注册冲突：不再往下走，直接让启用失败（比当成崩溃重试更准确）
+        if (this.#serviceError) {
+            const error = this.#serviceError;
+            this.#serviceError = null;
+            throw error;
+        }
         if (declared && typeof declared === 'object' && Array.isArray(declared.triggers)) {
             this.#triggers = declared.triggers;
         }
@@ -470,7 +478,11 @@ export class PluginHost {
                     if (methods.length) this.services?.register(this, message.name, methods);
                     else this.services?.unregister(this, message.name);
                 } catch (error) {
-                    this.onCrash?.(error instanceof Error ? error : new PluginError(String(error)));
+                    const conflict = error instanceof Error ? error : new PluginError(String(error));
+                    logger.error(`${this.pluginId} 注册服务 ${message.name} 失败: ${conflict.message}`);
+                    // setup 期间的冲突交给 setup() 抛出；已启动后的动态注册只能按失败处理
+                    if (this.#started) this.onCrash?.(conflict);
+                    else this.#serviceError = conflict;
                 }
                 return;
             }

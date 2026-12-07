@@ -258,6 +258,37 @@ test('自动模式：auto_discover=false 时拒绝注册', () => {
     assert.equal(manager.list().length, 0);
 });
 
+test('auto_discover=false 不跳过复用：已登记的本实例身份照常返回', () => {
+    const { manager, map } = setup({
+        adapters: { a: { capabilities: { multiplex: true }, config: { auto_discover: false } } },
+        accounts: [{ id: 'x', self: { platform: 'qq', user_id: '1' }, adapterId: 'a' }],
+    });
+    const activation = new AccountActivation({ accounts: manager, adapters: map, declared: [] });
+
+    const result = activation.discover('a', { platform: 'qq', user_id: '1' });
+    assert.equal(result?.id, 'x', '已登记的账号应复用');
+});
+
+test('auto_discover=false 不跳过冲突检测：跨实例同身份仍报错', () => {
+    const lines = capture();
+    const { manager, map } = setup({
+        adapters: {
+            a: { capabilities: { multiplex: true }, config: { auto_discover: false } },
+            b: { capabilities: { multiplex: true }, config: { auto_discover: false } },
+        },
+        accounts: [{ id: 'qq-42', self: { platform: 'qq', user_id: '42' }, adapterId: 'a' }],
+    });
+    const activation = new AccountActivation({ accounts: manager, adapters: map, declared: [] });
+
+    const result = activation.discover('b', { platform: 'qq', user_id: '42' });
+    assert.equal(result, null, '跨实例同身份应被拒');
+    assert.ok(
+        lines.some((line) => line.level === 'error' && line.message.includes('同一身份不能挂在两个实例上')),
+        '应留下冲突告警'
+    );
+    assert.equal(manager.list().length, 1, '不应新增账号');
+});
+
 test('声明模式：实现端的额外身份只告警、不注册', () => {
     const lines = capture();
     const { manager, map } = setup({

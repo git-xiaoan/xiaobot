@@ -110,18 +110,19 @@ export class AccountActivation {
     /**
      * 处理适配器上报的身份
      *
-     * 四条路径，顺序不能变：
+     * 顺序不能变：
      * 1. 已登记且属于本实例 → 复用
      * 2. 已登记但属于别的实例 → 报错拒绕
-     * 3. 本实例声明了 `accounts` → 告警忽略（发现只用于校验）
-     * 4. 否则注册为账号，继承实例级 owner / limits / features
+     * 3. 实例关闭了自动发现 → 不再新建
+     * 4. 本实例声明了 `accounts` → 告警忽略（发现只用于校验）
+     * 5. 否则注册为账号，继承实例级 owner / limits / features
+     *
+     * 关闭自动发现只阻止「新建」，不跳过复用与冲突检测。
      *
      * @param {string} adapterId 实例名
      * @param {{ platform: string, user_id: string }} self
      */
     discover(adapterId, self) {
-        // 显式关闭自动发现时不注册
-        if (this.#adapters.get(adapterId)?.config?.auto_discover === false) return null;
         const existing = this.#accounts.getBySelf(self);
         if (existing) {
             // 同一身份不能挂在两个实例上
@@ -134,6 +135,9 @@ export class AccountActivation {
             }
             return existing;
         }
+
+        // 显式关闭自动发现时不再新建账号
+        if (this.#adapters.get(adapterId)?.config?.auto_discover === false) return null;
 
         // 声明了 accounts 的实例只使用自己声明的那些账号
         if (this.declaredOf(adapterId).length) {

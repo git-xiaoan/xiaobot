@@ -72,7 +72,9 @@ export class EventBus {
         this.#log(event);
         if (!this.#dispatch) return { ok: true, passed: false };
 
-        // 不同消息互相不阻塞：只受全局并发上限约束
+        // 不同消息互相不阻塞：只受全局并发上限约束。
+        // 超时只表示「不再等结果」，名额立即归还；未被取消的处理会继续跑到底，
+        // 极端情况下实际在跑的处理数可短暂超过 concurrency。
         const passed = await this.#limiter.run(() => this.#run(event, meta));
         return { ok: true, passed };
     }

@@ -54,6 +54,32 @@ test('过滤器语义：点号写法与单段便利', () => {
     assert.equal(createMatcher('')(notice), true, '空字符串等价于不过滤');
 });
 
+test('过滤器拼写错误在注册时报错，不静默失效', () => {
+    // 四段：多写的一段会被截断，规则语义与作者预期不一致
+    assert.throws(() => createMatcher('message.group.normal.extra'), /最多三段/);
+    // 空段：会编译成永不匹配的条件，插件要等其他迹象才发现
+    assert.throws(() => createMatcher('message..normal'), /不能为空/);
+    assert.throws(() => createMatcher('message.'), /不能为空/);
+    assert.throws(() => createMatcher('.'), /不能为空/);
+    // 段内空格同样永远匹配不上
+    assert.throws(() => createMatcher('message group'), /段内不能有空格/);
+    // 点号两侧的空格只是排版，按正常写法处理
+    assert.equal(createMatcher(' message . group ')({ type: 'message', detail_type: 'group' }), true);
+});
+
+test('触发器 priority 非数字时用默认值，不把 null 当成 0', async () => {
+    const table = new TriggerTable();
+    const order = [];
+    // null 曾因 Number(null) === 0 抢到 100 之前
+    table.add({ owner: 'b', priority: null, handler: () => { order.push('b'); return true; } });
+    table.add({ owner: 'a', priority: 100, handler: () => { order.push('a'); return true; } });
+    table.add({ owner: 'c', handler: () => { order.push('c'); return true; } });
+
+    await table.dispatch({ id: 'e', type: 'x', detail_type: 'x' }, {});
+    assert.equal(order[0], 'a', 'priority 100 应最先');
+    assert.deepEqual(order.slice(1).sort(), ['b', 'c'], 'null 与未写都按默认 5000');
+});
+
 test('事件交给唯一的分发者', async () => {
     const bus = new EventBus();
     const seen = [];

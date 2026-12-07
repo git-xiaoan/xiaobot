@@ -164,6 +164,33 @@ test('适配器未声明 message_max_chars 时报错', () => {
     );
 });
 
+test('kernel 的去重/并发/超时配置必须有意义', () => {
+    const has = (cfg, field) => collectErrors(cfg).some((error) => error.includes(field));
+
+    // 去重：0 会让窗口为空或记不住条目，等于关掉去重
+    assert.ok(has({ kernel: { dedupe: { ttl: 0 } } }, 'dedupe.ttl'), 'ttl=0 无效');
+    assert.ok(has({ kernel: { dedupe: { ttl: -1 } } }, 'dedupe.ttl'), '负 ttl 无效');
+    assert.ok(has({ kernel: { dedupe: { max: 0 } } }, 'dedupe.max'), 'max=0 会静默失效');
+    assert.ok(has({ kernel: { dedupe: { max: 1.5 } } }, 'dedupe.max'), 'max 必须是整数');
+
+    // 超时：0 或负数会被当成不限制
+    assert.ok(has({ kernel: { handler_timeout: 0 } }, 'handler_timeout'));
+    assert.ok(has({ kernel: { action_timeout: -5 } }, 'action_timeout'));
+
+    // 并发：0 合法（不限制），负数与非整数不合法
+    assert.ok(has({ kernel: { concurrency: { event: -1 } } }, 'concurrency.event'));
+    assert.ok(has({ kernel: { concurrency: { event: 1.5 } } }, 'concurrency.event'));
+    assert.deepEqual(collectErrors({ kernel: { concurrency: { event: 0, action: 0 } } }), [], '0 表示不限制');
+
+    // 正常值不应报错
+    assert.deepEqual(
+        collectErrors({
+            kernel: { dedupe: { ttl: 300, max: 10_000 }, handler_timeout: 120_000, concurrency: { event: 64 } },
+        }),
+        []
+    );
+});
+
 test('Config 实例暴露 plugin 分节，App 才能拿到停用开关', () => {
     const descriptor = Object.getOwnPropertyDescriptor(Config.prototype, 'plugin');
     assert.equal(typeof descriptor?.get, 'function', '少了 getter，plugin.yaml 的开关会静默失效');

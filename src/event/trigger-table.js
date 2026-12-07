@@ -43,7 +43,8 @@ export class TriggerTable {
             seq: (this.#seq += 1),
             owner,
             label: label ?? owner,
-            priority: Number.isFinite(Number(priority)) ? Number(priority) : TriggerPriority.DEFAULT,
+            // 只认数字：`null` 会被 Number() 变成 0，排到所有默认值之前
+            priority: typeof priority === 'number' && Number.isFinite(priority) ? priority : TriggerPriority.DEFAULT,
             matcher: createMatcher(filter),
             test: typeof test === 'function' ? test : null,
             handler,

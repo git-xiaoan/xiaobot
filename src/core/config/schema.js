@@ -240,6 +240,43 @@ export function collectErrors(config) {
         if (!(Number.isInteger(days) && days > 0)) errors.push('kernel.log_keep_days 必须是正整数');
     }
 
+    if (isRecord(kernel)) {
+        // 超时类：0 或负数会让 withTimeout 变成「不限制」，必须为正
+        for (const key of ['action_timeout', 'handler_timeout']) {
+            if (kernel[key] !== undefined && !(Number.isFinite(kernel[key]) && kernel[key] > 0)) {
+                errors.push(`kernel.${key} 必须是正数（毫秒）`);
+            }
+        }
+        // 去重：ttl=0 表示窗口为空、max=0 表示记不住任何条目，两者都等于关掉去重
+        if (kernel.dedupe !== undefined) {
+            const dedupe = kernel.dedupe;
+            if (!isRecord(dedupe)) {
+                errors.push('kernel.dedupe 必须是对象');
+            } else {
+                if (dedupe.ttl !== undefined && !(Number.isFinite(dedupe.ttl) && dedupe.ttl > 0)) {
+                    errors.push('kernel.dedupe.ttl 必须是正数（秒）');
+                }
+                if (dedupe.max !== undefined && !(Number.isInteger(dedupe.max) && dedupe.max > 0)) {
+                    errors.push('kernel.dedupe.max 必须是正整数');
+                }
+            }
+        }
+        // 并发：0 表示不限制（Semaphore 的约定），负数与非法值不是
+        if (kernel.concurrency !== undefined) {
+            const concurrency = kernel.concurrency;
+            if (!isRecord(concurrency)) {
+                errors.push('kernel.concurrency 必须是对象');
+            } else {
+                for (const key of ['event', 'action']) {
+                    const value = concurrency[key];
+                    if (value !== undefined && !(Number.isInteger(value) && value >= 0)) {
+                        errors.push(`kernel.concurrency.${key} 必须是非负整数（0 表示不限制）`);
+                    }
+                }
+            }
+        }
+    }
+
     if (isRecord(kernel) && kernel.cache !== undefined) {
         const cache = kernel.cache;
         if (!isRecord(cache)) {

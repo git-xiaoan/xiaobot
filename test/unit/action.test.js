@@ -254,6 +254,45 @@ test('send_message 的目标字段随 detail_type 变化', async () => {
     assert.match(channelPartial.message, /channel_id/);
 });
 
+test('channel 允许省略 guild_id（平台无 guild 概念时）', async () => {
+    const { dispatcher, calls } = setupWithActions(['send_message']);
+
+    const response = await dispatcher.call({
+        accountId: 'bot',
+        action: 'send_message',
+        params: { detail_type: 'channel', channel_id: '555', message: 'hi' },
+    });
+
+    assert.equal(response.status, 'ok', '与 Bot.sendChannel(null, …) 的契约一致');
+    assert.equal(calls[0].params.channel_id, '555');
+    assert.equal(calls[0].params.guild_id, undefined, '不传就不带这个字段');
+});
+
+test('params 为 null 时按空参数处理，报 10003 而不是 20002', async () => {
+    const { dispatcher } = setupWithActions(['delete_message']);
+
+    const response = await dispatcher.call({ accountId: 'bot', action: 'delete_message', params: null });
+    assert.equal(response.status, 'failed');
+    assert.equal(response.retcode, RetCode.BAD_PARAM, '不是处理器错误');
+    assert.match(response.message, /message_id/);
+    assert.doesNotMatch(response.message, /Cannot read properties/);
+});
+
+test('message 为 null 时拒绝，不静默发出空消息', async () => {
+    const { dispatcher, calls } = setupWithActions(['send_message']);
+
+    const response = await dispatcher.call({
+        accountId: 'bot',
+        action: 'send_message',
+        params: { detail_type: 'private', user_id: '1', message: null },
+    });
+
+    assert.equal(response.status, 'failed');
+    assert.equal(response.retcode, RetCode.BAD_PARAM);
+    assert.match(response.message, /缺少 message/);
+    assert.equal(calls.length, 0, '不该进适配器');
+});
+
 test('send_message 的归一化结果不改写调用方的 params', async () => {
     const { dispatcher, calls } = setupWithActions(['send_message']);
     const params = { detail_type: 'private', user_id: '9', message: 'hi' };
@@ -264,6 +303,53 @@ test('send_message 的归一化结果不改写调用方的 params', async () => 
     assert.equal(params.message, 'hi', '调用方对象保持原样');
     assert.deepEqual(calls[0].params.message, [{ type: 'text', data: { text: 'hi' } }], '适配器拿到归一化后的数组');
     assert.notEqual(calls[0].params, params, '下发给适配器的是新对象');
+});
+
+test('出站媒体缓存不改写调用方持有的消息段', async () => {
+    // 1x1 像素 PNG，base64 编码
+    const png =
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+    const message = [{ type: 'image', data: { file_id: `base64://${png}` } }];
+    const original = `base64://${png}`;
+
+    const accounts = new AccountManager();
+    accounts.register({ id: 'bot', self: { platform: 'mock', user_id: '1' }, adapterId: 'a1' });
+    accounts.setStatus('bot', AccountStatus.ONLINE);
+    const calls = [];
+    const adapters = new Map([
+        [
+            'a1',
+            {
+                type: 'fake',
+                capabilities: {
+                    supportsAction: () => true,
+                    supportsDetailType: () => true,
+                    segments: new Set(['image']),
+                },
+                callAction: async ({ params }) => {
+                    calls.push(params);
+                    return ok({});
+                },
+            },
+        ],
+    ]);
+    const dispatcher = new ActionDispatcher({
+        accounts,
+        adapters,
+        timeoutMs: 5000,
+        cacheConfig: { enabled: true, maxMb: 64, maxFileMb: 8 },
+    });
+
+    const response = await dispatcher.call({
+        accountId: 'bot',
+        action: 'send_message',
+        params: { detail_type: 'private', user_id: '1', message },
+    });
+
+    assert.equal(response.status, 'ok');
+    assert.equal(message[0].data.file_id, original, '调用方的消息段不被改写');
+    assert.equal(message[0].data.file_path, undefined, '也不该多出缓存字段');
+    assert.match(String(calls[0].message[0].data.file_id), /cache/, '适配器拿到的才是缓存后的本地路径');
 });
 
 test('动作超时返回 20002（处理器错误），不是网络错误', async () => {

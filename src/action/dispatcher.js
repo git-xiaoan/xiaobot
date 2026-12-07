@@ -1,5 +1,6 @@
 import { ActionError, ConfigError } from '../shared/errors.js';
 import { assertSupportedSegments, normalizeMessage, toLogText } from '../shared/message/message.js';
+import { isRecord } from '../shared/validate.js';
 import { targetOf } from '../core/account/rate-limit.js';
 import { withTimeout, describeScope } from '../shared/util.js';
 import { Semaphore } from '../shared/semaphore.js';
@@ -86,7 +87,9 @@ import { CACHE_DIR } from '../shared/paths.js';
      *   origin?: string | null, silent?: boolean }} request
      */
     async call(request) {
-        const { accountId, action, params = {}, echo, origin = null, silent = false } = request ?? {};
+        const { accountId, action, echo, origin = null, silent = false } = request ?? {};
+        // 调用方可能误传 null / 数组：归一成对象，否则下面的字段访问会抛 TypeError（变成 20002）
+        const params = isRecord(request?.params) ? request.params : {};
 
         if (typeof action !== 'string' || !action) {
             return fail(RetCode.BAD_REQUEST, '动作名必须是非空字符串', echo);
@@ -147,8 +150,11 @@ import { CACHE_DIR } from '../shared/paths.js';
         }
 
         // 出站媒体先落本地：插件给路径 / URL / base64 都归一成 temp/cache 下的路径，
-        // 适配器因此只需处理一种形态（与入站对称）
+        // 适配器因此只需处理一种形态（与入站对称）。
+        // 缓存在消息段上就地改写，此前的 payload 可能与调用方共享同一批段对象，
+        // 这里统一深拷贝一次，保证派发过程不改写调用方的数据。
         if (action === 'send_message' && this.#mediaCache && Array.isArray(payload.message)) {
+            payload = { ...payload, message: cloneSegments(payload.message) };
             try {
                 await this.#mediaCache.attach({ type: 'message', message: payload.message }, null, {
                     target: 'file_id',
@@ -255,12 +261,26 @@ import { CACHE_DIR } from '../shared/paths.js';
             }
         }
 
-        if (params.message === undefined) {
+        // undefined / null 都算没提供：否则 null 会被归一成空数组，静默发出空消息
+        if (params.message === undefined || params.message === null) {
             throw new ActionError('send_message 缺少 message', RetCode.BAD_PARAM);
         }
 
         return { ...params, message: normalizeMessage(params.message) };
     }
+}
+
+/**
+ * 拷贝消息段（段与 `data` 各一层）
+ *
+ * 媒体缓存会就地改写 `data.file_id` / `file_path` 等字段，
+ * 拷贝后改写不会落到调用方持有的段对象上。
+ * @param {Array<{ type: string, data: Record<string, any> }>} segments
+ */
+function cloneSegments(segments) {
+    return segments.map((segment) =>
+        segment && typeof segment === 'object' ? { ...segment, data: { ...(segment.data ?? {}) } } : segment
+    );
 }
 
 /** 补全响应字段，保证符合 OneBot v12 动作响应格式 */

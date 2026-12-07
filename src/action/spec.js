@@ -17,12 +17,14 @@ export const REQUIRED_PARAMS = Object.freeze({
 });
 
 /**
- * `send_message` 的目标字段依赖 `detail_type`，三者互斥且必须选一
+ * `send_message` 的目标字段依赖 `detail_type`
+ *
+ * `guild_id` 可选：部分平台没有 guild 概念，事件与 `Bot.sendChannel(null, …)` 都不带它。
  */
 export const SEND_TARGET_FIELDS = Object.freeze({
     private: ['user_id'],
     group: ['group_id'],
-    channel: ['guild_id', 'channel_id'],
+    channel: ['channel_id'],
 });
 
 /** 字段是否算「已提供」：空字符串与 null 视为未提供 */

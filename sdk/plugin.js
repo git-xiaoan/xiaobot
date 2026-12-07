@@ -84,8 +84,8 @@ export class Plugin {
                         `模块「${label}」的字段 ${name} 既不是元数据也不是方法（当前是 ${typeof value}）`
                     );
                 }
-                // 与类方法 / 基类成员 / 其它模块方法重名则拒绝
-                if (taken.has(name) || name in this || name in Plugin.prototype) {
+                // 与类方法 / 基类成员 / 其它模块方法重名则拒绝（`in` 本身已含原型链）
+                if (taken.has(name) || name in this) {
                     throw new TypeError(`处理函数重名: ${name}（模块「${label}」）`);
                 }
                 taken.add(name);
@@ -242,9 +242,16 @@ export class Plugin {
      *
      * 定时器回调、主动发送这类没有事件对象的场合用它：`this.bot().sendGroup(groupId, msg)`。
      * 多账号时传 `accountId`；不传取第一个在线账号。
+     *
+     * 没有可用账号时返回 `null`（与文档、类型一致）；要区分「账号不存在」与「全离线」
+     * 就用 `this.ctx.bot()`，它会抛错。
      */
     bot(accountId) {
-        return this.ctx?.bot?.(accountId) ?? null;
+        try {
+            return this.ctx?.bot?.(accountId) ?? null;
+        } catch {
+            return null;
+        }
     }
 
     /**

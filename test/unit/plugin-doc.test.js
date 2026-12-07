@@ -114,3 +114,69 @@ test('文档：configs.setMany 顶层浅合并', async () => {
 
     assert.deepEqual(store.all('settings'), { a: 1, b: 2, c: 3 });
 });
+
+test('configs 拒绝会污染原型的字段名', async () => {
+    const dir = await tempDir('doc-proto-');
+    const store = new PluginConfig({ dir });
+
+    for (const field of ['__proto__.polluted', 'a.__proto__.polluted', 'constructor.x', 'prototype.y']) {
+        assert.throws(() => store.set('safe', field, 'x'), /非法的字段名/, `${field} 应被拒绝`);
+        assert.throws(() => store.get('safe', field), /非法的字段名/, `${field} 读取也应被拒绝`);
+    }
+
+    // 关键：Object.prototype 没被写入
+    assert.equal({}.polluted, undefined, '全局对象不能被污染');
+    assert.deepEqual(store.all('safe'), {}, '被拒绝的写入不应留下数据');
+});
+
+test('configs 只读自有字段，不命中原型链', async () => {
+    const dir = await tempDir('doc-own-');
+    const store = new PluginConfig({ dir });
+
+    assert.equal(store.get('demo', 'toString'), undefined, '不能读到 Object.prototype.toString');
+    assert.equal(store.get('demo', 'valueOf'), undefined);
+    assert.equal(store.file('demo').has('toString'), false);
+
+    store.set('demo', 'real', 1);
+    assert.equal(store.get('demo', 'real'), 1, '正常字段照常可读');
+});
+
+test('配置文件里出现 __proto__ 时明确报错，不静默丢数据', async () => {
+    const dir = await tempDir('doc-bad-yaml-');
+    await writeFile(path.join(dir, 'bad.yaml'), ['app:', '  name: x', '__proto__:', '  polluted: yes', ''].join('\n'));
+    await writeFile(path.join(dir, 'bad-arr.yaml'), ['list:', '  - __proto__:', '      polluted: yes', ''].join('\n'));
+
+    const store = new PluginConfig({ dir });
+    assert.throws(() => store.get('bad'), /不能使用字段名 __proto__/);
+    // 数组元素里同样要拦，不能只查对象
+    assert.throws(() => store.get('bad-arr'), /不能使用字段名 list\[0\]\.__proto__/);
+    assert.equal({}.polluted, undefined, '解析坏文件不能污染原型');
+});
+
+test('写入含 __proto__ 的值直接报错，不会写出读不回来的配置', async () => {
+    const dir = await tempDir('doc-write-proto-');
+    const store = new PluginConfig({ dir });
+    const payload = JSON.parse('{"__proto__":{"hacked":"yes"}}');
+
+    assert.throws(() => store.set('conf', 'payload', payload), /要写入的值不能使用字段名 payload\.__proto__/);
+    assert.throws(() => store.setMany('conf', { payload }), /要写入的值不能使用字段名 payload\.__proto__/);
+    assert.throws(() => store.replace('conf', { list: [payload] }), /要写入的值不能使用字段名 list\[0\]\.__proto__/);
+
+    // 拒绝发生在落盘前，不能留下一个下次启动读不出来的文件
+    assert.equal(store.file('conf').exists(), false);
+    assert.equal({}.hacked, undefined);
+});
+
+test('配置里 __proto__ 作为普通数据被安全保留（merge/clone 不丢键）', async () => {
+    // 直接走 merge：即使上游传入带 __proto__ 的对象，也不能改动 Object.prototype
+    const { merge, clone } = await import('../../sdk/runtime/config/values.js');
+    const payload = JSON.parse('{"ok":1,"__proto__":{"hacked":"yes"}}');
+
+    const merged = merge({}, payload);
+    const copied = clone(payload);
+
+    assert.equal({}.hacked, undefined, '合并与拷贝都不能污染原型');
+    assert.equal(merged.ok, 1);
+    assert.equal(merged['__proto__']?.hacked, 'yes', '数据本身要保留');
+    assert.equal(copied['__proto__']?.hacked, 'yes');
+});

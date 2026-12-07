@@ -114,6 +114,8 @@ this.configs.file(name)                       // 单文件句柄，方法同上
 - **`delete()`** 删的是**用户文件里的值**，删掉后该字段回落到默认值；
 - **`replace({})`** 清空用户文件，读取时全部回落默认值。返回值是**含默认值的完整配置**——下一次 `set()` 会把合并结果整份写回；
 - 字段支持点号路径，例如 `user.profile.name`；
+- 字段名不能含 `__proto__` / `constructor` / `prototype`（读写都会报错）；配置文件里出现这些键、或写入的值里带这些键，同样直接报错，不会静默丢数据；
+- 读取只看对象自有属性，`get('toString')` 返回 `fallback` 而不是 `Object.prototype.toString`；
 - 根节点必须是对象，解析失败抛 `PluginError`；
 - 文件带 mtime 缓存，外部改动在下次读取时生效。
 

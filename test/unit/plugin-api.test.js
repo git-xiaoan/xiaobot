@@ -119,7 +119,7 @@ async function makeManager(source, { packageJson, policy, extraPlugins = [] } = 
         retry: { attempts: 0 },
     });
 
-    return { dir, configDir: CONFIG_DIR, manager, eventBus, calls };
+    return { dir, configDir: CONFIG_DIR, manager, eventBus, calls, accounts };
 }
 
 /** 回复文本：假 dispatcher 不做消息归一化，可能拿到字符串或消息段数组 */
@@ -217,6 +217,57 @@ export default class Fixture extends Plugin {
     await eventBus.publish(messageEvent('#session'));
     // 不给账号 / 平台不匹配都不可用，绝不按平台挑一个
     await expectText(calls, 'hit|bot|miss|miss');
+});
+
+test('ctx.bot() 不会回退到离线账号', async (t) => {
+    const source = `
+import { Plugin } from 'xiaobot/sdk';
+
+export default class Fixture extends Plugin {
+    constructor() {
+        super({ title: 'api-fixture', rule: [{ reg: '^#bot$', fnc: 'check' }] });
+    }
+
+    async check() {
+        for (const accountId of ['default', 'nobody']) {
+            try {
+                const bot = this.ctx.bot(accountId === 'default' ? undefined : accountId);
+                this.configs.set('probe', accountId, 'ok:' + bot.accountId);
+            } catch (err) {
+                this.configs.set('probe', accountId, err.message);
+            }
+        }
+        // Plugin#bot 按文档返回 null，不抛错
+        const here = this.bot();
+        this.configs.set('probe', 'plugin', here ? 'ok:' + here.accountId : 'null');
+    }
+}
+`;
+    const { manager, eventBus, accounts, configDir } = await makeManager(source);
+    t.after(() => manager.shutdown());
+
+    await manager.discover();
+    await manager.enable('api-fixture');
+
+    const probe = () => new PluginConfig({ dir: path.join(configDir, 'api-fixture') });
+
+    await eventBus.publish(messageEvent('#bot'));
+    await waitFor(() => probe().get('probe', 'default') === 'ok:bot', {
+        timeout: 5000,
+        message: '默认取号应拿到在线账号',
+    });
+    assert.equal(probe().get('probe', 'nobody'), '账号 nobody 不存在');
+    assert.equal(probe().get('probe', 'plugin'), 'ok:bot');
+
+    // 唯一账号离线后，默认取号必须报错，而不是把离线账号交出去
+    accounts.setStatus('bot', AccountStatus.OFFLINE);
+    await eventBus.publish(messageEvent('#bot', 'e2'));
+    await waitFor(() => probe().get('probe', 'default') === '没有在线的机器人账号', {
+        timeout: 5000,
+        message: `没有在线账号时应明确报错，实际: ${probe().get('probe', 'default')}`,
+    });
+    assert.equal(probe().get('probe', 'nobody'), '账号 nobody 不存在');
+    assert.equal(probe().get('probe', 'plugin'), 'null', 'Plugin#bot() 不抛错，返回 null');
 });
 
 // ── 规则匹配 ────────────────────────────────────────────────

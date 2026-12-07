@@ -35,7 +35,8 @@ export class RuleTable {
             regex: toRegExp(reg),
             handler,
             event,
-            priority: Number.isFinite(Number(priority)) ? Number(priority) : 5000,
+            // 只认数字：`Number(null)` 是 0，会把 null 排到所有默认值之前
+            priority: typeof priority === 'number' && Number.isFinite(priority) ? priority : 5000,
         };
 
         this.#entries.push(entry);

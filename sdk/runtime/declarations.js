@@ -40,13 +40,11 @@ export function applyPlugin(table, plugin) {
     for (const [index, rule] of (spec.rule ?? []).entries()) {
         const label = `rule[${index}]`;
         const handler = bindMethod(plugin, rule?.fnc, label);
-        const wrapped = async (session) => {
-            plugin.e = session;
-            return handler(session);
-        };
         table.add({
             reg: rule?.reg,
-            handler: wrapped,
+            // 不再包一层写 `plugin.e`：那是实例上的共享可变状态，
+            // 异步处理器 await 之后会拿到别的消息
+            handler,
             event: rule?.event ?? spec.event,
             priority: rule?.priority ?? spec.priority,
         });

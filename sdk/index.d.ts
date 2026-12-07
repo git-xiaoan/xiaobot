@@ -937,9 +937,6 @@ export class Plugin {
     /** 框架注入的上下文（`onLoad` 之前为 null） */
     readonly ctx: PluginContext | null;
 
-    /** 当前正在处理的会话（规则处理器执行期间可用） */
-    readonly e: Event | null;
-
     readonly title: string;
     readonly dsc: string;
     /** 插件配置目录 `config/<id>/` */

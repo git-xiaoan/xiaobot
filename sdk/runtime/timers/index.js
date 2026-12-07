@@ -26,9 +26,6 @@
 import { logger } from '../../../src/shared/logger/logger.js';
 import { createHandle } from './handles.js';
 import { TimerStore } from './store.js';
-
-/** `#lastRun` 写盘节流窗口：窗口内的触发只更新内存，停用/退出时再统一落盘 */
-const LAST_RUN_FLUSH_MS = 30_000;
 import {
     assertCatchUp,
     assertCron,
@@ -38,6 +35,9 @@ import {
     previousCronTime,
     toTimestamp,
 } from './validate.js';
+
+/** `#lastRun` 写盘节流窗口：窗口内的触发只更新内存，停用/退出时再统一落盘 */
+const LAST_RUN_FLUSH_MS = 30_000;
 
 export class Timers {
     /** @type {Map<string, { def: any, handler: Function | null }>} 定义；handler 为 null 表示实现缺失（保留在磁盘） */

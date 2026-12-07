@@ -14,17 +14,28 @@ import { existsSync, mkdirSync, renameSync, statSync, writeFileSync } from 'node
 import path from 'node:path';
 import { stringify } from 'yaml';
 import { PluginError } from '../../../src/shared/errors.js';
-import { clone, isPlainObject, merge, readObjectFile } from './values.js';
+import { FORBIDDEN_KEYS, assertNoForbiddenKeys, clone, isPlainObject, merge, readObjectFile } from './values.js';
 
 /** 用于区分「字段不存在」与「字段值为 undefined」 */
 const MISSING = Symbol('missing');
 
+/**
+ * 拆分点号路径，同时拒绝会污染原型或绕到内置对象的段名
+ *
+ * `__proto__` 的赋值会落在 `Object.prototype` 上，污染整个进程。
+ */
 function splitPath(field) {
     if (typeof field !== 'string') throw new PluginError('字段名必须是字符串');
-    return field
+    const segments = field
         .split('.')
         .map((segment) => segment.trim())
         .filter(Boolean);
+    for (const segment of segments) {
+        if (FORBIDDEN_KEYS.has(segment)) {
+            throw new PluginError(`非法的字段名: ${field}（不能含 ${segment}：会污染原型或绕到内置对象）`);
+        }
+    }
+    return segments;
 }
 
 function safeStat(file) {
@@ -115,7 +126,8 @@ export class PluginConfigFile {
         const segments = splitPath(field);
         let cursor = this.all();
         for (const segment of segments) {
-            if (cursor === null || typeof cursor !== 'object' || !(segment in cursor)) return fallback;
+            // 只看自有属性：`in` 会连原型链一起找，`get('toString')` 会返回函数
+            if (cursor === null || typeof cursor !== 'object' || !Object.hasOwn(cursor, segment)) return fallback;
             cursor = cursor[segment];
         }
         return cursor === undefined ? fallback : cursor;
@@ -220,6 +232,8 @@ export class PluginConfigFile {
     write(data, { raw = false } = {}) {
         const payload = isPlainObject(data) ? data : {};
         const stored = raw ? payload : merge(this.raw(), payload);
+        // 写入前先查：只查读取侧会写出一个下次启动必然报错的文件
+        assertNoForbiddenKeys(stored, this.file, '要写入的值');
         mkdirSync(path.dirname(this.file), { recursive: true });
 
         const temp = `${this.file}.tmp`;

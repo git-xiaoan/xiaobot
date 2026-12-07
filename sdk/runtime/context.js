@@ -356,11 +356,13 @@ export function createRuntime(io) {
         hasService,
 
         bot(accountId) {
+            // 不传 accountId 时只取在线账号；全部离线就抛错，与 `session()` 口径一致
+            // （不拿离线账号去发消息，再报一个难懂的错）
             const account = accountId
                 ? accountsSnapshot.find((item) => item.id === accountId)
-                : (accountsSnapshot.find((item) => item.online) ?? accountsSnapshot[0]);
+                : accountsSnapshot.find((item) => item.online);
             const bot = createBot(account);
-            if (!bot) throw new Error('没有可用的机器人账号');
+            if (!bot) throw new Error(accountId ? `账号 ${accountId} 不存在` : '没有在线的机器人账号');
             return bot;
         },
 

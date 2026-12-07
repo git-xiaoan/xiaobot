@@ -56,6 +56,11 @@ export class AccountActivation {
                 continue;
             }
             this.#accounts.bindConnection(account.id, connectionIdOf(account.adapterId, account.self));
+            // 适配器未连通：账号先标离线，重连成功后由 `reportConnected()` 自动纠正为在线
+            if (this.#adapters.get(account.adapterId)?.connected === false) {
+                this.#accounts.setStatus(account.id, AccountStatus.OFFLINE, '适配器未连接，等待重连');
+                continue;
+            }
             this.#accounts.setStatus(account.id, this.#statusOf(account, snapshot), this.#reasonOf(account, snapshot));
         }
 

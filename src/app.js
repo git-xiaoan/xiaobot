@@ -329,12 +329,15 @@ export class App {
 
     /** 建立连接：逐个 start，成功的当场报「已连接」 */
     async #connectAdapters() {
-        for (const [id, adapter] of this.adapters) {
+        for (const [id, adapter] of [...this.adapters]) {
             this.logger.debug(`${id} 正在连接…`);
             try {
                 await adapter.start();
             } catch (error) {
-                this.logger.error(`适配器 ${id} 连接失败: ${messageOf(error)}`);
+                // 连接失败已在适配器内部消化（保留实例等重连）；能抛到这里的是启动/配置错误
+                this.logger.error(`适配器 ${id} 启动失败: ${messageOf(error)}`);
+                await adapter.stop().catch(() => {});
+                this.adapters.delete(id);
                 continue;
             }
 
@@ -342,13 +345,17 @@ export class App {
             const endpoint = adapter.endpoint;
             const transport = adapter.transportKind;
             const detail = [endpoint, transport ? `[${transport}]` : ''].filter(Boolean).join(' ');
-            this.logger.info(`适配器 ${id} 已连接${detail ? ` ${detail}` : ''}`);
-
-            // 连接确认后的钩子（如开控制台）
-            try {
-                await adapter.onConnected?.();
-            } catch (error) {
-                this.logger.warn(`${id} 连接后处理失败: ${messageOf(error)}`);
+            if (adapter.connected) {
+                this.logger.info(`适配器 ${id} 已连接${detail ? ` ${detail}` : ''}`);
+                // 连接确认后的钩子（如开控制台）；未连通时跳过，等重连
+                try {
+                    await adapter.onConnected?.();
+                } catch (error) {
+                    this.logger.warn(`${id} 连接后处理失败: ${messageOf(error)}`);
+                }
+            } else {
+                // start() 不因首次连接失败而抛错：实例保留，等传输层重连
+                this.logger.warn(`适配器 ${id} 暂未连通，已转入后台重连${detail ? ` ${detail}` : ''}`);
             }
         }
     }

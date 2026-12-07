@@ -19,22 +19,21 @@ export class WsClient {
     #rejectReady = null;
     #stopped = false;
     #reconnectTimer = null;
-    #attempt = 0;
     #handlers = {};
 
     /**
      * @param {{ url: string, accessToken?: string, protocols?: string[], headers?: Record<string, string>,
-     *   reconnect?: { interval?: number, maxInterval?: number, enabled?: boolean } }} options
+     *   reconnect?: { interval?: number, enabled?: boolean } }} options
      */
     constructor(options) {
         this.url = options.url;
         this.accessToken = options.accessToken ?? '';
         this.protocols = options.protocols ?? [];
         this.headers = options.headers ?? {};
+        // 固定间隔重连，不做退避
         this.reconnect = {
             enabled: options.reconnect?.enabled ?? true,
-            interval: options.reconnect?.interval ?? 3000,
-            maxInterval: options.reconnect?.maxInterval ?? 30_000,
+            interval: options.reconnect?.interval ?? 5000,
         };
     }
 
@@ -68,7 +67,6 @@ export class WsClient {
         this.#socket = socket;
 
         socket.on('open', () => {
-            this.#attempt = 0;
             // 首次连接由内核打「适配器 xx 已连接」，重连由 reportConnected() 补「已重新连上」；
             // 这里只留排查用的细节
             logger.debug(`WebSocket 已连接: ${this.url}`);
@@ -120,10 +118,8 @@ export class WsClient {
     }
 
     #scheduleReconnect() {
-        this.#attempt += 1;
-        const base = this.reconnect.interval * Math.min(2 ** (this.#attempt - 1), 8);
-        const delay = Math.min(base, this.reconnect.maxInterval) + Math.floor(Math.random() * 250);
-        logger.info(`${Math.round(delay)}ms 后重连（第 ${this.#attempt} 次）`);
+        const delay = this.reconnect.interval;
+        logger.info(`${delay}ms 后重连`);
         this.#reconnectTimer = setTimeout(() => {
             this.#reconnectTimer = null;
             this.#connect();

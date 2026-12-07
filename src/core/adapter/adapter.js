@@ -169,6 +169,17 @@ export class Adapter {
     async start() {}
 
     /**
+     * 传输层当前是否已连通
+     *
+     * 无长连接的适配器（HTTP、服务端监听、mock）恒为 true；
+     * 有长连接的适配器覆盖为 `this.#transport?.connected ?? false`。
+     * 账号初始状态据此判定：未连通先标离线，重连成功后由 `reportConnected()` 纠正。
+     */
+    get connected() {
+        return true;
+    }
+
+    /**
      * 批量上报账号状态
      *
      * 不传 `records` 表示「本实例当前绑定的全部账号」。

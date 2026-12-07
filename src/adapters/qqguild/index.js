@@ -62,6 +62,11 @@ export class QqGuildAdapter extends Adapter {
         return String(this.config.api_base ?? (sandbox ? SANDBOX_API_BASE : DEFAULT_API_BASE));
     }
 
+    /** 网关是否已连通 */
+    get connected() {
+        return this.#transport?.connected ?? false;
+    }
+
     /** 启动网关并等待 READY；凭证失败时保持离线而不抛错 */
     async start() {
         // 已在运行时保留播报状态：此时没有重新连接，不该把下一条当成首次
@@ -190,8 +195,7 @@ export class QqGuildAdapter extends Adapter {
         const reconnect = this.config.reconnect ?? {};
         return {
             enabled: reconnect.enabled !== false,
-            interval: Number(reconnect.interval ?? 3000),
-            maxInterval: Number(reconnect.max_interval ?? 30_000),
+            interval: Number(reconnect.interval ?? 5000),
         };
     }
 

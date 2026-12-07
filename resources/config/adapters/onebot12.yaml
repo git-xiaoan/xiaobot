@@ -18,10 +18,10 @@ transport: ws-client
 host: 0.0.0.0
 port: 3001
 
-# ws-client / http 的重连策略
+# ws-client 的重连策略：固定间隔持续重连
 reconnect:
     enabled: true
-    interval: 3000
+    interval: 5000
 
 # 实现端连上来但未在 accounts.yaml 声明时，是否自动注册
 auto_discover: true

@@ -22,10 +22,11 @@ function capture() {
 test.after(() => logger.use({ write: () => {} }));
 
 /** 造一个只实现 listAccounts 的假适配器 */
-function fakeAdapter({ multiplex = true, listAccounts = async () => null } = {}) {
+function fakeAdapter({ multiplex = true, listAccounts = async () => null, connected = true } = {}) {
     return {
         capabilities: { multiplex },
         config: {},
+        connected,
         listAccounts,
     };
 }
@@ -141,6 +142,23 @@ test('适配器不存在 → offline', async () => {
 
     assert.equal(manager.get('x').status, AccountStatus.OFFLINE);
     assert.equal(manager.get('x').reason, '适配器不存在');
+});
+
+test('适配器未连通 → offline，重连后由 reportStatus 转在线', async () => {
+    const { manager, map } = setup({
+        // 连接失败时 listAccounts 往往返回空列表，不能因此误判为在线
+        adapters: { a: fakeAdapter({ connected: false, listAccounts: async () => [] }) },
+        accounts: [{ id: 'x', self: { platform: 'qq', user_id: '1' }, adapterId: 'a' }],
+    });
+
+    await new AccountActivation({ accounts: manager, adapters: map, declared: [] }).activate();
+
+    assert.equal(manager.get('x').status, AccountStatus.OFFLINE);
+    assert.equal(manager.get('x').reason, '适配器未连接，等待重连');
+
+    // 传输层重连成功后走 reportConnected() → reportAll(ONLINE) → setStatus
+    manager.setStatus('x', AccountStatus.ONLINE, 'adapter');
+    assert.equal(manager.get('x').online, true);
 });
 
 test('只比 user_id 会把不同平台撞在一起 —— 必须比完整身份', async () => {

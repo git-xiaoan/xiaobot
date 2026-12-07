@@ -15,10 +15,10 @@ message_max_chars: 4000
 # 通信方式：ws-client | http
 transport: ws-client
 
-# ws-client 的重连策略
+# ws-client 的重连策略：固定间隔持续重连
 reconnect:
     enabled: true
-    interval: 3000
+    interval: 5000
 
 # transport=http 时的请求超时（毫秒）
 timeout: 30000

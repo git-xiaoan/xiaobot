@@ -9,6 +9,7 @@ import { HttpTransport } from '../shared/http-transport.js';
 import { WebhookTransport } from './transports/webhook.js';
 import { normalizeEvent, normalizeResponse, parseStatusUpdate, STANDARD_ACTIONS } from './normalize.js';
 import { logger } from '../../shared/logger/logger.js';
+import { messageOf } from '../../shared/util.js';
 
 /**
  * OneBot v12 适配器
@@ -54,23 +55,41 @@ import { logger } from '../../shared/logger/logger.js';
         return this.#transport?.actualPort ?? null;
     }
 
+    /**
+     * 传输层是否已连通
+     *
+     * 只有 ws-client 是「一条连接 = 全部账号」，断开即全部掉线；
+     * ws-server / webhook 是多对多、HTTP 无长连接，均视为连通。
+     */
+    get connected() {
+        if (this.transportKind !== Transport.WS_CLIENT) return true;
+        return this.#transport?.connected ?? false;
+    }
+
     async start() {
         this.resetConnectedAnnounce();
         const transport = this.#createTransport();
+        // 先保存引用：ws-client 首次连接失败时传输层会自行重连
+        this.#transport = transport;
         // 只有 ws-client 是「一条连接 = 全部账号」：断开就是全掉线。
         // ws-server / webhook 是多对多（别的客户端可能还连着），http 无长连接，
         // 这三者都不适合在这里批量置离线。
         const monitor = this.transportKind === Transport.WS_CLIENT;
-        await transport.start({
-            onEvent: (event) => this.#onEvent(event),
-            ...(monitor
-                ? {
-                      onOpen: () => this.reportConnected(),
-                      onClose: () => this.reportDisconnected(),
-                  }
-                : {}),
-        });
-        this.#transport = transport;
+        try {
+            await transport.start({
+                onEvent: (event) => this.#onEvent(event),
+                ...(monitor
+                    ? {
+                          onOpen: () => this.reportConnected(),
+                          onClose: () => this.reportDisconnected(),
+                      }
+                    : {}),
+            });
+        } catch (error) {
+            // 仅 ws-client 会在后台自动重连；服务端 / HTTP 启动失败是配置或端口问题，照常抛出
+            if (!monitor) throw error;
+            logger.error(`onebot12 连接失败，将在后台重连: ${messageOf(error)}`);
+        }
         logger.debug(`onebot12 transport=${this.transportKind}`);
 
         // 主动发现账号；失败不影响启动（多账号共享连接时可能返回 10101）

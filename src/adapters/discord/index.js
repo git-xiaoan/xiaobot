@@ -6,6 +6,7 @@ import { DEFAULT_API_BASE, DiscordRest } from './rest.js';
 import { mapDiscordEvent } from './mapping.js';
 import { DEFAULT_GATEWAY_URL, DEFAULT_READY_TIMEOUT, DiscordGatewayTransport } from './transports/gateway.js';
 import { logger } from '../../shared/logger/logger.js';
+import { messageOf } from '../../shared/util.js';
 import { ACTION_HANDLERS, rememberMessage } from './actions.js';
 import { DEFAULT_INTENTS, DISCORD_ACTIONS, DISCORD_SEGMENTS } from './constants.js';
 
@@ -87,14 +88,22 @@ export class DiscordAdapter extends Adapter {
                 onClose: () => this.reportDisconnected(),
             });
         } catch (error) {
-            this.#transport = null;
-            throw error;
+            // 连接失败时传输层会自行重连，这里只记日志，不中断启动
+            logger.error(`discord 连接失败，将在后台重连: ${messageOf(error)}`);
         }
 
         this.#started = true;
-        // READY 超时只告警，避免 Discord 侧抖动阻塞整个框架启动
-        await transport.waitReady(positiveNumber(this.config.ready_timeout, DEFAULT_READY_TIMEOUT));
+        // READY 超时只告警，避免 Discord 侧抖动阻塞整个框架启动；
+        // 未连通时不等 READY，交由后台重连
+        if (transport.connected) {
+            await transport.waitReady(positiveNumber(this.config.ready_timeout, DEFAULT_READY_TIMEOUT));
+        }
         logger.debug(`discord transport=${this.transportKind}`);
+    }
+
+    /** 网关是否已连通 */
+    get connected() {
+        return this.#transport?.connected ?? false;
     }
 
     async stop() {
@@ -156,13 +165,12 @@ export class DiscordAdapter extends Adapter {
         return Number.isInteger(intents) ? intents : DEFAULT_INTENTS;
     }
 
-    /** reconnect 配置归一化 */
+    /** reconnect 配置归一化（固定间隔重连） */
     #reconnectOptions() {
         const reconnect = this.config.reconnect ?? {};
         return {
             enabled: reconnect.enabled !== false,
-            interval: positiveNumber(reconnect.interval, 3000),
-            maxInterval: positiveNumber(reconnect.max_interval, 30_000),
+            interval: positiveNumber(reconnect.interval, 5000),
         };
     }
 

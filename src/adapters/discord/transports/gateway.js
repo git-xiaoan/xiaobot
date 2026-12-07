@@ -25,7 +25,7 @@ export class DiscordGatewayTransport {
     #heartbeatTimer = null;
     #reconnectTimer = null;
     #stopped = false;
-    #attempt = 0;
+    /** @type {number | null} */
     #seq = null;
     #selfId = null;
     #handlers = {};
@@ -34,17 +34,17 @@ export class DiscordGatewayTransport {
 
     /**
      * @param {{ url?: string, token: string, intents: number,
-     *   reconnect?: { enabled?: boolean, interval?: number, max_interval?: number } }} options
+     *   reconnect?: { enabled?: boolean, interval?: number } }} options
      */
     constructor(options) {
         this.url = options.url || DEFAULT_GATEWAY_URL;
         this.token = options.token;
         this.intents = options.intents;
         const reconnect = options.reconnect ?? {};
+        // 固定间隔重连，不做退避
         this.reconnect = {
             enabled: reconnect.enabled ?? true,
-            interval: reconnect.interval ?? 3000,
-            maxInterval: reconnect.maxInterval ?? 30_000,
+            interval: reconnect.interval ?? 5000,
         };
     }
 
@@ -93,7 +93,6 @@ export class DiscordGatewayTransport {
         this.#socket = socket;
 
         socket.on('open', () => {
-            this.#attempt = 0;
             // 首次连接由内核打「适配器 xx 已连接」，重连由 reportConnected() 补「已重新连上」；
             // 传输层只留排查用的细节
             logger.debug(`Discord Gateway 已连接: ${this.url}`);
@@ -266,19 +265,13 @@ export class DiscordGatewayTransport {
         this.#scheduleReconnect();
     }
 
-    /** 指数退避 + 抖动 */
+    /** 固定间隔重连 */
     #scheduleReconnect() {
         if (this.#stopped || !this.reconnect.enabled) return;
         if (this.#reconnectTimer) return;
 
-        const base = Math.max(0, this.reconnect.interval);
-        const cap = Math.max(base, this.reconnect.maxInterval);
-        const backoff = Math.min(cap, base * 2 ** this.#attempt);
-        const jitter = backoff * 0.3 * Math.random();
-        const delay = Math.max(0, backoff + jitter);
-        this.#attempt += 1;
-
-        logger.info(`Discord Gateway 将在 ${Math.round(delay)}ms 后重连（第 ${this.#attempt} 次）`);
+        const delay = this.reconnect.interval;
+        logger.info(`Discord Gateway 将在 ${delay}ms 后重连`);
         this.#reconnectTimer = setTimeout(() => {
             this.#reconnectTimer = null;
             this.#connect();

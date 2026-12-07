@@ -25,7 +25,6 @@ export class GatewayTransport {
     #heartbeatInterval = DEFAULT_HEARTBEAT;
     #lastSeq = null;
     #reconnectTimer = null;
-    #attempt = 0;
     #stopped = false;
     #identified = false;
     #readyInfo = null;
@@ -34,7 +33,7 @@ export class GatewayTransport {
 
     /**
      * @param {{ gatewayUrl?: string, rest: any, intents: number,
-     *   reconnect?: { enabled?: boolean, interval?: number, maxInterval?: number },
+     *   reconnect?: { enabled?: boolean, interval?: number },
      *   onReady?: (d: any) => void, onDispatch?: (payload: any) => void,
      *   onOpen?: () => void, onClose?: () => void }} options
      */
@@ -46,10 +45,10 @@ export class GatewayTransport {
         this.onDispatch = options.onDispatch;
         this.onOpen = options.onOpen;
         this.onClose = options.onClose;
+        // 固定间隔重连，不做退避
         this.reconnect = {
             enabled: options.reconnect?.enabled ?? true,
-            interval: options.reconnect?.interval ?? 3000,
-            maxInterval: options.reconnect?.maxInterval ?? 30_000,
+            interval: options.reconnect?.interval ?? 5000,
         };
         this.#readyPromise = new Promise((resolve) => {
             this.#readyResolve = resolve;
@@ -200,10 +199,8 @@ export class GatewayTransport {
     #scheduleReconnect() {
         if (this.#stopped || !this.reconnect.enabled || this.#reconnectTimer) return;
 
-        this.#attempt += 1;
-        const base = this.reconnect.interval * Math.min(2 ** (this.#attempt - 1), 8);
-        const delay = Math.min(base, this.reconnect.maxInterval) + Math.floor(Math.random() * 250);
-        logger.info(`${Math.round(delay)}ms 后重连 QQ 频道网关（第 ${this.#attempt} 次）`);
+        const delay = this.reconnect.interval;
+        logger.info(`${delay}ms 后重连 QQ 频道网关`);
 
         this.#reconnectTimer = setTimeout(() => {
             this.#reconnectTimer = null;
@@ -292,7 +289,6 @@ export class GatewayTransport {
         if (Number.isInteger(payload.s)) this.#lastSeq = payload.s;
 
         if (payload.t === 'READY') {
-            this.#attempt = 0;
             this.#readyInfo = payload.d ?? {};
             this.#readyResolve?.(this.#readyInfo);
             this.#readyResolve = null;
@@ -329,7 +325,6 @@ export class GatewayTransport {
 
     /** 触发一次重连；不做 session resume，重连后重新 identify */
     #requestReconnect() {
-        this.#attempt = 0;
         const socket = this.#socket;
         if (!socket) {
             this.#scheduleReconnect();

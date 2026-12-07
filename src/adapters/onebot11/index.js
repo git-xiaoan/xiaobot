@@ -8,6 +8,7 @@ import { toId } from './mapping/common.js';
 import { toV12Event } from './mapping/inbound.js';
 import { adaptResponseData, toV11Action, toV12Response } from './mapping/outbound.js';
 import { logger } from '../../shared/logger/logger.js';
+import { messageOf } from '../../shared/util.js';
 
 /**
  * v11 映射后支持的动作
@@ -69,16 +70,26 @@ export class OneBot11Adapter extends Adapter {
         return this.config.platform ?? 'qq';
     }
 
+    /** 传输层是否已连通；HTTP 恒为 true */
+    get connected() {
+        return this.#transport?.connected ?? false;
+    }
+
     async start() {
         this.resetConnectedAnnounce();
         const transport = this.#createTransport();
-        await transport.start({
-            onEvent: (raw) => this.#onEvent(raw),
-            // 重连成功后把已知身份重新标在线，否则断过一次就永久显示离线
-            onOpen: () => this.reportConnected(),
-            onClose: () => this.reportDisconnected(),
-        });
+        // 先保存引用：首次连接失败时传输层会自行重连，账号状态由 onOpen 纠正
         this.#transport = transport;
+        try {
+            await transport.start({
+                onEvent: (raw) => this.#onEvent(raw),
+                // 重连成功后把已知身份重新标在线，否则断过一次就永久显示离线
+                onOpen: () => this.reportConnected(),
+                onClose: () => this.reportDisconnected(),
+            });
+        } catch (error) {
+            logger.error(`onebot11 连接失败，将在后台重连: ${messageOf(error)}`);
+        }
         logger.debug(`onebot11 transport=${this.transportKind}, platform=${this.platform}`);
         void this.#discoverSelf();
     }

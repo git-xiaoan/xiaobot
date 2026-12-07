@@ -93,10 +93,6 @@ async function makeEnvironment() {
         eventBus,
         dispatcher,
         accounts,
-        policy: {
-            defaults: { enabled: true },
-            plugins: { 'wh-fixture': { enabled: true } },
-        },
     });
 
     return { dir, manager, eventBus, calls };

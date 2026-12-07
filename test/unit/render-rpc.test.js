@@ -98,7 +98,6 @@ test('两个插件同时出图，热重载后仍能渲染，错误类型跨线�
         dispatcher: { call: async () => ({ status: 'ok' }) },
         accounts: new AccountManager(),
         render: renderService,
-        policy: { defaults: { enabled: true }, plugins: {} },
         retry: { attempts: 0 },
     });
 

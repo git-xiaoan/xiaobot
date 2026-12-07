@@ -74,7 +74,6 @@ async function makeManager(options = {}) {
         eventBus,
         dispatcher: { call: async () => ({ status: 'ok' }) },
         accounts,
-        policy: options.policy ?? { defaults: { enabled: true }, plugins: {} },
         // 测试默认关闭自动重试：失败断言不应该被后台重启打扰
         retry: options.retry ?? { attempts: 0 },
     });
@@ -253,7 +252,6 @@ export default class Consumer extends Plugin {
         eventBus: new EventBus(),
         dispatcher: { call: async () => ({ status: 'ok' }) },
         accounts: new AccountManager(),
-        policy: { defaults: { enabled: true }, plugins: {} },
     });
 
     t.after(async () => {
@@ -322,7 +320,6 @@ export default class Pausable extends Plugin {
         eventBus,
         dispatcher: { call: async () => ({ status: 'ok' }) },
         accounts: new AccountManager(),
-        policy: { defaults: { enabled: true }, plugins: {} },
     });
     t.after(async () => {
         await manager.shutdown();
@@ -424,7 +421,6 @@ export default class Consumer extends Plugin {
         eventBus: new EventBus(),
         dispatcher: { call: async () => ({ status: 'ok' }) },
         accounts: new AccountManager(),
-        policy: { defaults: { enabled: true }, plugins: {} },
     });
     t.after(async () => {
         await manager.shutdown();
@@ -484,7 +480,6 @@ export default class PauseHook extends Plugin {
         eventBus: new EventBus(),
         dispatcher: { call: async () => ({ status: 'ok' }) },
         accounts: new AccountManager(),
-        policy: { defaults: { enabled: true }, plugins: {} },
     });
     t.after(async () => {
         await manager.shutdown();
@@ -559,7 +554,6 @@ export default class Gate extends Plugin {
         eventBus: new EventBus(),
         dispatcher: { call: async () => ({ status: 'ok' }) },
         accounts: new AccountManager(),
-        policy: { defaults: { enabled: true }, plugins: {} },
     });
     t.after(async () => {
         await manager.shutdown();
@@ -634,7 +628,6 @@ export default class TimerFile extends Plugin {
         eventBus: new EventBus(),
         dispatcher: { call: async () => ({ status: 'ok' }) },
         accounts: new AccountManager(),
-        policy: { defaults: { enabled: true }, plugins: {} },
     });
     t.after(async () => {
         await manager.shutdown();
@@ -728,7 +721,6 @@ export default [Alpha, Beta];
         eventBus: new EventBus(),
         dispatcher: { call: async () => ({ status: 'ok' }) },
         accounts: new AccountManager(),
-        policy: { defaults: { enabled: true }, plugins: {} },
     });
     t.after(async () => {
         await manager.shutdown();

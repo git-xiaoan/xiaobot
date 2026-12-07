@@ -4,6 +4,7 @@ import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { loadConfig, readLayers } from '../../src/core/config/reader.js';
 import { collectErrors, deepMerge, normalize, substituteEnv } from '../../src/core/config/schema.js';
+import { Config } from '../../src/core/config/config.js';
 import { isValidPlatform } from '../../src/shared/validate.js';
 import { makeTempDir } from '../helpers/temp-dir.js';
 import { DEFAULTS_DIR, PLUGINS_DIR } from '../../src/shared/paths.js';
@@ -108,7 +109,6 @@ test('配置校验能一次列出多个错误', () => {
             { type: 'nope', accounts: [] },
             { name: 'mock2', type: 'mock', message_max_chars: 0, accounts: [] },
         ],
-        plugin: { plugins: { '': { enabled: 'yes' } } },
     });
 
     assert.ok(
@@ -132,10 +132,6 @@ test('配置校验能一次列出多个错误', () => {
         '类型必须有默认配置'
     );
     assert.ok(
-        errors.some((error) => error.includes('enabled')),
-        '插件策略校验'
-    );
-    assert.ok(
         errors.some((error) => error.includes('log_keep_days')),
         '日志保留天数必须是正整数'
     );
@@ -143,6 +139,34 @@ test('配置校验能一次列出多个错误', () => {
         errors.some((error) => error.includes('message_max_chars')),
         '适配器消息上限必须是正整数'
     );
+});
+
+test('kernel.log_level 只接受已知级别', () => {
+    for (const level of ['trace', 'debug', 'info', 'warn', 'error', 'fatal', 'off']) {
+        assert.deepEqual(collectErrors({ kernel: { log_level: level } }), [], `应接受 ${level}`);
+    }
+    for (const level of ['warning', 'LOG', 'verbose', 3]) {
+        assert.ok(
+            collectErrors({ kernel: { log_level: level } }).some((error) => error.includes('log_level')),
+            `应拒绝 ${String(level)}`
+        );
+    }
+});
+
+test('适配器未声明 message_max_chars 时报错', () => {
+    const errors = collectErrors({
+        adapters: { mock: { console: false } },
+        accounts: [{ type: 'mock', accounts: [{ platform: 'mock', user_id: '1' }] }],
+    });
+    assert.ok(
+        errors.some((error) => error.includes('message_max_chars')),
+        '框架不再兜底，必须由适配器 yaml 提供'
+    );
+});
+
+test('Config 实例暴露 plugin 分节，App 才能拿到停用开关', () => {
+    const descriptor = Object.getOwnPropertyDescriptor(Config.prototype, 'plugin');
+    assert.equal(typeof descriptor?.get, 'function', '少了 getter，plugin.yaml 的开关会静默失效');
 });
 
 test('配置校验通过后 normalize 出默认值，并把实例展开成账号', () => {
@@ -154,10 +178,10 @@ test('配置校验通过后 normalize 出默认值，并把实例展开成账号
     assert.equal(config.kernel.logKeepDays, 7, '日志默认保留一周');
     assert.equal(config.kernel.actionTimeout, 30000);
     assert.equal(config.paths, undefined, '路径不进配置对象');
-    assert.deepEqual(config.plugin.dirs, [PLUGINS_DIR], '插件目录固定，不可配置');
-    assert.deepEqual(config.plugin.defaults, { enabled: true }, '默认全开启');
     assert.equal(config.admin, undefined, '管理面板已移除');
     assert.equal(config.market, undefined, '插件市场已移除');
+    assert.deepEqual(config.plugin.dirs, [PLUGINS_DIR], '插件目录固定，不可配置');
+    assert.deepEqual(config.plugin.plugins, {}, '默认不单独停用任何插件');
 
     assert.equal(config.instances.mock.type, 'mock', '实例配置带上类型');
     assert.equal(config.instances.mock.console, false, '实例继承类型默认值');
@@ -171,7 +195,7 @@ test('配置校验通过后 normalize 出默认值，并把实例展开成账号
 
 test('省略 accounts 表示自动发现该实例的全部账号', () => {
     const errors = collectErrors({
-        adapters: { mock: {} },
+        adapters: { mock: { message_max_chars: 4000 } },
         accounts: [
             { type: 'mock', accounts: [] },
             { type: 'mock', name: 'b' },
@@ -180,7 +204,7 @@ test('省略 accounts 表示自动发现该实例的全部账号', () => {
     assert.deepEqual(errors, [], '省略或为空都不算配置错误');
 
     const config = normalize({
-        adapters: { mock: {} },
+        adapters: { mock: { message_max_chars: 4000 } },
         accounts: [{ type: 'mock' }],
     });
     assert.deepEqual(config.accounts, [], '没有声明账号时账号表为空，等适配器发现');
@@ -189,7 +213,7 @@ test('省略 accounts 表示自动发现该实例的全部账号', () => {
 
 test('实例级 owner 作为账号默认主人，账号写了则覆盖', () => {
     const config = normalize({
-        adapters: { mock: {} },
+        adapters: { mock: { message_max_chars: 4000 } },
         accounts: [
             {
                 type: 'mock',
@@ -211,7 +235,7 @@ test('实例级 owner 作为账号默认主人，账号写了则覆盖', () => {
 
 test('实例级 owner 写法非法时被拒绝', () => {
     const errors = collectErrors({
-        adapters: { mock: {} },
+        adapters: { mock: { message_max_chars: 4000 } },
         accounts: [{ type: 'mock', owner: '10001', accounts: [{ platform: 'mock', user_id: '1' }] }],
     });
     assert.ok(errors.some((error) => error.includes('accounts[0].owner 必须是数组')));
@@ -219,7 +243,7 @@ test('实例级 owner 写法非法时被拒绝', () => {
 
 test('账号 self 重复会被拒绝', () => {
     const errors = collectErrors({
-        adapters: { mock: {} },
+        adapters: { mock: { message_max_chars: 4000 } },
         accounts: [
             { type: 'mock', accounts: [{ platform: 'qq', user_id: '1' }] },
             { name: 'other', type: 'mock', accounts: [{ platform: 'qq', user_id: '1' }] },
@@ -246,7 +270,7 @@ test('每个模块一个文件，用户层按模块覆盖，对象深合并', as
         'accounts.yaml',
         ['- type: mock', '  accounts:', '      - platform: mock', "        user_id: '1'", ''].join('\n')
     );
-    await write(defaults, 'adapters/mock.yaml', 'console: false\n');
+    await write(defaults, 'adapters/mock.yaml', 'console: false\nmessage_max_chars: 4000\n');
 
     const config = await loadFrom(defaults, user);
 
@@ -284,7 +308,7 @@ test('列表模块整体替换，不做逐项合并', async () => {
         'accounts.yaml',
         ['- type: mock', '  accounts:', '      - platform: mock', "        user_id: '3'", ''].join('\n')
     );
-    await write(defaults, 'adapters/mock.yaml', 'console: false\n');
+    await write(defaults, 'adapters/mock.yaml', 'console: false\nmessage_max_chars: 4000\n');
 
     const config = await loadFrom(defaults, user);
     assert.deepEqual(
@@ -297,7 +321,7 @@ test('列表模块整体替换，不做逐项合并', async () => {
 test('适配器默认值按类型名合并，实例继承后可逐字段覆盖', async () => {
     const { defaults, user } = await fakeProject('cfg-frag-');
 
-    await write(defaults, 'adapters/mock.yaml', 'console: true\nextra: keep\n');
+    await write(defaults, 'adapters/mock.yaml', 'console: true\nextra: keep\nmessage_max_chars: 4000\n');
     await write(user, 'adapters/mock.yaml', 'console: false\n');
     await write(
         user,
@@ -314,14 +338,14 @@ test('适配器默认值按类型名合并，实例继承后可逐字段覆盖',
         type: 'mock',
         name: 'mock',
         platform: 'mock', // 单账号实例从账号推导
-        message_max_chars: 4000, // 未配置时由归一补齐
+        message_max_chars: 4000, // 由适配器默认值提供，框架不兜底
     });
 });
 
 test('同一类型可开多个实例，用 name 区分', async () => {
     const { defaults, user } = await fakeProject('cfg-multi-');
 
-    await write(defaults, 'adapters/mock.yaml', 'console: false\n');
+    await write(defaults, 'adapters/mock.yaml', 'console: false\nmessage_max_chars: 4000\n');
     await write(
         user,
         'accounts.yaml',
@@ -350,10 +374,9 @@ test('同一类型可开多个实例，用 name 区分', async () => {
     );
 });
 
-test('plugin.yaml 里写 deny 会被拒绝', async () => {
+test('plugin.yaml 只支持 enabled，其余字段报错', async () => {
     const { defaults, user } = await fakeProject('cfg-plugin-');
 
-    await write(defaults, 'plugin.yaml', 'defaults:\n  enabled: true\n');
     await write(user, 'plugin.yaml', 'plugins:\n  example:\n    deny: [message.send.private]\n');
 
     await assert.rejects(() => loadFrom(defaults, user), /deny 不是有效字段/);
@@ -420,7 +443,7 @@ test('未识别的模块文件会被记录，便于发现拼写错误', async ()
 
 test('插件 ID 不能占用 config/ 下保留名', () => {
     const errors = collectErrors({
-        adapters: { mock: {} },
+        adapters: { mock: { message_max_chars: 4000 } },
         accounts: [],
         plugin: {
             plugins: {
@@ -432,6 +455,7 @@ test('插件 ID 不能占用 config/ 下保留名', () => {
     });
     assert.equal(errors.filter((error) => error.includes('保留名')).length, 2);
 });
+
 test('真实默认层可被加载，且不需要项目 config 目录', async () => {
     // 默认层用真正的 `resources/config`；用户层用一个空目录，模拟「用户什么都没改」
     const emptyUserDir = await tempDir('cfg-empty-');
@@ -444,7 +468,6 @@ test('真实默认层可被加载，且不需要项目 config 目录', async () 
         config.accounts.some((account) => account.self.platform === 'mock'),
         '默认账号来自默认实例的 accounts'
     );
-    assert.deepEqual(config.plugin.plugins, {}, '默认不单独配置任何插件');
 });
 
 test('启动时递归补齐缺失配置，且不覆盖已有文件', async () => {

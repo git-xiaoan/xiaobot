@@ -46,7 +46,6 @@ function makeManager(dir) {
         eventBus: new EventBus(),
         dispatcher: { call: async () => ({ status: 'ok' }) },
         accounts: new AccountManager(),
-        policy: { defaults: { enabled: true }, plugins: {} },
         retry: { attempts: 0 },
     });
 }

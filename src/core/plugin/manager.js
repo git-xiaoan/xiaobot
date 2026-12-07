@@ -22,7 +22,7 @@ const DEFAULT_RETRY = { attempts: 3, baseDelayMs: 1000, maxDelayMs: 30_000 };
  * 负责发现、依赖解析、加载、启停、蓝绿重载与资源释放。
  * 每个插件跑在自己的 worker 线程里，`terminate()` 就是真正的卸载。
  *
- * 本文件只管编排：启用策略在 `PluginPolicy`，跨插件服务在 `ServiceBroker`，
+ * 本文件只管编排：启用开关在 `PluginPolicy`，跨插件服务在 `ServiceBroker`，
  * 线程与协议在 `PluginHost`。
  */
 export class PluginManager {
@@ -53,14 +53,14 @@ export class PluginManager {
         this.eventBus?.setDispatcher((event, meta) => this.triggers.dispatch(event, meta), {
             timeoutMs: this.triggerTimeoutMs,
         });
-        this.#policy = new PluginPolicy(options.policy ?? {});
         if (options.retry) this.#retryOptions = { ...DEFAULT_RETRY, ...options.retry };
+        this.#policy = new PluginPolicy(options.policy ?? {});
         this.#broker = new ServiceBroker((name, method, args) => this.#callService(name, method, args));
     }
 
     // ── 管理策略 ──────────────────────────────────────
 
-    /** 某插件是否允许启动 */
+    /** 某插件是否允许启动（未配置即启用） */
     enabledOf(id) {
         return this.#policy.enabledOf(id);
     }
@@ -302,7 +302,7 @@ export class PluginManager {
 
         if (!this.enabledOf(id)) {
             instance.state = PluginState.DISABLED;
-            logger.debug(`${id} 已禁用，跳过`);
+            logger.debug(`${id} 已停用，跳过`);
             return null;
         }
 
@@ -582,9 +582,9 @@ export class PluginManager {
             instance.manifest = fresh;
         }
 
-        // 配置里禁用的插件不因「重载」被启动
+        // 配置里停用的插件不因「重载」被启动
         if (!this.enabledOf(id)) {
-            logger.debug(`${id} 在配置中已禁用，重载只刷新清单`);
+            logger.debug(`${id} 已停用，重载只刷新清单`);
             return instance;
         }
 

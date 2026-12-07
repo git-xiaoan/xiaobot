@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { App } from '../../src/app.js';
+import { cp, mkdir, mkdtemp, rm } from 'node:fs/promises';
+import path from 'node:path';
+import { App as AppBase } from '../../src/app.js';
 import { Adapter } from '../../src/core/adapter/adapter.js';
 import { AdapterRegistry } from '../../src/core/adapter/registry.js';
 import { registerBuiltinAdapters } from '../../src/adapters/index.js';
@@ -9,10 +11,29 @@ import { logmanager } from '../../src/shared/logger/manager.js';
 import { logger } from '../../src/shared/logger/logger.js';
 import { waitFor } from '../helpers/adapter-harness.js';
 import { removePluginStorage } from '../helpers/plugin-data.js';
+import { PLUGINS_DIR, TEMP_DIR } from '../../src/shared/paths.js';
+
+/**
+ * 插件目录只放一份 example：`plugins/` 下其它插件（如 aichat-plugin）import 时会拉起子进程，
+ * 会把测试挂住。临时目录必须留在项目内，才能向上解析到根 package.json 的 `xiaobot/sdk`。
+ */
+let pluginsRoot = null;
+
+function App(options) {
+    return new AppBase({ pluginsDirs: [pluginsRoot], ...options });
+}
 
 // E2E 会实际启动 example 插件，其存储与定时任务落在 data/ 下，跑前跑后都清掉
-test.before(() => removePluginStorage('example'));
-test.after(() => removePluginStorage('example'));
+test.before(async () => {
+    await removePluginStorage('example');
+    await mkdir(TEMP_DIR, { recursive: true });
+    pluginsRoot = await mkdtemp(path.join(TEMP_DIR, 'e2e-plugins-'));
+    await cp(path.join(PLUGINS_DIR, 'example'), path.join(pluginsRoot, 'example'), { recursive: true });
+});
+test.after(async () => {
+    await removePluginStorage('example');
+    if (pluginsRoot) await rm(pluginsRoot, { recursive: true, force: true });
+});
 
 /**
  * 插件数据目录是硬编码常量（`config/<插件ID>/`），App 不接受覆盖。
@@ -23,8 +44,7 @@ test.after(() => removePluginStorage('example'));
 /**
  * 构造测试配置
  *
- * 路径是硬编码常量（见 `shared/paths.js`）。插件管理策略从 `config/plugin.yaml`
- * 读取，这里直接给归一化后的 `plugin` 对象，不走文件。
+ * 路径是硬编码常量（见 `shared/paths.js`），这里直接给归一化后的配置对象，不走文件。
  */
 function makeConfig(overrides = {}) {
     return normalize({
@@ -38,11 +58,7 @@ function makeConfig(overrides = {}) {
                 accounts: [{ platform: 'mock', user_id: '10000' }],
             },
         ],
-        // 只启用 example：E2E 验证的是主链路，不该被其它插件的定时/指令干扰
-        plugin: {
-            defaults: { enabled: false },
-            plugins: { example: { enabled: true } },
-        },
+        // 只加载 example：E2E 验证的是主链路，不该被其它插件的定时/指令干扰
         ...overrides,
     });
 }
@@ -182,7 +198,6 @@ test('multiplex=false 的适配器绑多个账号会在装配期报错', async (
                     ],
                 },
             ],
-            plugin: { defaults: { enabled: false } },
         }),
         registry,
     });
@@ -227,7 +242,6 @@ test('自动发现时同一身份挂在两个实例上，后登记的被拒绝',
                 { name: 'a', type: 'discovery' },
                 { name: 'b', type: 'discovery' },
             ],
-            plugin: { defaults: { enabled: false } },
         }),
         registry,
     });
@@ -275,7 +289,6 @@ test('声明了 accounts 的实例只使用声明的账号，发现结果仅用�
             kernel: { log_level: 'off' },
             adapters: { discovery: {} },
             accounts: [{ name: 'a', type: 'discovery', accounts: [{ platform: 'mock', user_id: '1' }] }],
-            plugin: { defaults: { enabled: false } },
         }),
         registry,
     });
@@ -316,7 +329,6 @@ test('声明账号未在实现端出现时告警但不阻止连接', async (t) =
             kernel: { log_level: 'off' },
             adapters: { discovery: {} },
             accounts: [{ name: 'a', type: 'discovery', accounts: [{ platform: 'mock', user_id: '1' }] }],
-            plugin: { defaults: { enabled: false } },
         }),
         registry,
     });
@@ -355,7 +367,6 @@ test('自动发现的账号继承实例级 owner，内核指令因此可用', as
             kernel: { log_level: 'off' },
             adapters: { discovery: {} },
             accounts: [{ name: 'a', type: 'discovery', owner: [OWNER] }],
-            plugin: { defaults: { enabled: false } },
         }),
         registry,
     });
@@ -415,7 +426,6 @@ test('适配器断连后账号被标为离线，重连后恢复', async (t) => {
             kernel: { log_level: 'off' },
             adapters: { flaky: {} },
             accounts: [{ type: 'flaky' }],
-            plugin: { defaults: { enabled: false } },
         }),
         registry,
     });

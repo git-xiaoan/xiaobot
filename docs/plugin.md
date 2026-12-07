@@ -14,14 +14,14 @@
 
 ## 隔离
 
-`PluginPolicy` 只从 `plugin.yaml` 读取启用状态。框架侧不做权限控制：插件能调用所有动作、读写存储、收到全部事件，由插件自己管理；服务提供方不可用时明确抛出 `PluginError`。
+插件默认全部启用；`plugin.yaml` 的 `plugins` 映射可以按插件单独停用（`enabled: false`）。框架侧不做权限控制：插件能调用所有动作、读写存储、收到全部事件，由插件自己管理；服务提供方不可用时明确抛出 `PluginError`。
 
 ```mermaid
 flowchart TD
     A["plugins/ 扫描"] --> B["读取 manifest"]
     B --> C["预加载代码声明 provides/inject"]
-    C --> D["解析依赖与策略"]
-    D --> E{"enabled?"}
+    C --> D["解析依赖"]
+    D --> E{"该插件 enabled?"}
     E -->|否| F["disabled"]
     E -->|是| G["创建 PluginHost Worker"]
     G --> H["setup → onLoad → onStart"]

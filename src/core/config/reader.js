@@ -7,6 +7,7 @@
  * 合并规则：
  * - 对象深合并、列表整体替换；上层缺失的文件直接沿用下层
  * - `adapters/<type>.yaml` 只描述类型默认值，不允许出现实例/账号字段
+ * - 默认层随代码分发、视为可信，不参与校验；只有涉及用户层时才校验
  * - 归一后的形状由 `schema.js` 的 `normalize` 决定
  *
  * @module core/config/reader
@@ -24,6 +25,7 @@ import { readModuleFile, scanFragmentDir, unknownModules } from './files.js';
  * 方案是「一组层」：先用用户层，失败则只用默认层，最后回退到内置默认值。
  *
  * 不回退到出错的层：用户配置有一处写错就整份不生效。
+ * 默认层不经校验，失败只可能来自读盘/解析。
  * @param {Layer[][]} plans 按优先级从高到低
  * @param {{ env?: Record<string, string | undefined> }} [options]
  * @returns {Promise<{ value: any, warnings: string[] }>}
@@ -94,7 +96,8 @@ export async function readLayers(layers, { env = process.env } = {}) {
     };
 
     const resolved = substituteEnv(combined, env);
-    validate(resolved);
+    // 默认层随代码分发、视为可信，不做校验；只有用户层写错才拦
+    if (layers.some((layer) => layer.slot === 'user')) validate(resolved);
 
     const config = normalize(resolved);
 

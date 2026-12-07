@@ -115,7 +115,7 @@ async function makeManager(source, { packageJson, policy, extraPlugins = [] } = 
             },
         },
         accounts,
-        policy: policy ?? { defaults: { enabled: true }, plugins: {} },
+        policy,
         retry: { attempts: 0 },
     });
 
@@ -734,9 +734,7 @@ export default class Fixture extends Plugin {
     }
 }
 `;
-    const { manager } = await makeManager(source, {
-        policy: { defaults: { enabled: true }, plugins: {} },
-    });
+    const { manager } = await makeManager(source);
     t.after(async () => {
         await manager.shutdown();
         await removePluginStorage('api-fixture');
@@ -878,16 +876,28 @@ export default class Fixture extends Plugin {
 }
 `;
     const { manager } = await makeManager(source, {
-        policy: {
-            defaults: { enabled: true },
-            plugins: { 'api-fixture': { enabled: false } },
-        },
+        policy: { plugins: { 'api-fixture': { enabled: false } } },
     });
     t.after(() => manager.shutdown());
 
     await manager.discover();
     await manager.startEnabled();
     assert.equal(manager.get('api-fixture').state, 'disabled');
+});
+
+test('没有配置的插件默认启用', async (t) => {
+    const source = `
+import { Plugin } from 'xiaobot/sdk';
+export default class Fixture extends Plugin {
+    constructor() { super({ title: 'api-fixture' }); }
+}
+`;
+    const { manager } = await makeManager(source);
+    t.after(() => manager.shutdown());
+
+    await manager.discover();
+    await manager.startEnabled();
+    assert.equal(manager.get('api-fixture').state, 'active');
 });
 
 test('super({ configs }) 声明的默认配置在首次启动时拷贝到 config/<id>/', async (t) => {

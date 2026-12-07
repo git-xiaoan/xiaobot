@@ -33,7 +33,9 @@ const BYTES_PER_CHAR = 3;
  * @returns {number} 字节数
  */
 function readWindowOf(maxChars) {
-    return maxChars * BYTES_PER_CHAR * 2;
+    // 上限缺失时按保守值算，避免 NaN 让整个读窗口失效
+    const chars = Number.isFinite(maxChars) && maxChars > 0 ? maxChars : 4000;
+    return chars * BYTES_PER_CHAR * 2;
 }
 
 /** 当天日志文件（刚过午夜、或当天还没写日志时会为空） */
@@ -105,7 +107,7 @@ export function readLatest(maxChars, dir = LOGS_DIR) {
  * 取当前会话的单条消息上限
  *
  * 平台各自有限制（Telegram 4096、Discord 2000……），超长会让整条消息发不出去，
- * 所以预算跟着适配器实例的 `message_max_chars` 走；该值在配置归一阶段已补齐，
+ * 所以预算跟着适配器实例的 `message_max_chars` 走；该值由适配器 yaml 提供，
  * 这里直接取用。
  *
  * @param {Object} session - 指令会话

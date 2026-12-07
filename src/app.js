@@ -36,9 +36,15 @@ export class App {
 
     /**
      * @param {{ config: any, registry: import('./core/adapter/registry.js').AdapterRegistry,
-     *   storageFactory?: typeof createStorage, logger?: typeof logger }} options
+     *   storageFactory?: typeof createStorage, logger?: typeof logger, pluginsDirs?: string[] }} options
      */
-    constructor({ config, registry, storageFactory = createStorage, logger: appLogger = logger }) {
+    constructor({
+        config,
+        registry,
+        storageFactory = createStorage,
+        logger: appLogger = logger,
+        pluginsDirs = config.plugin?.dirs ?? [],
+    }) {
         this.config = config;
         this.registry = registry;
         this.version = VERSION;
@@ -84,13 +90,13 @@ export class App {
 
         // 插件系统，依赖上面全部：事件、动作
         this.plugins = new PluginManager({
-            dirs: config.plugin?.dirs ?? [],
+            dirs: pluginsDirs,
             eventBus: this.eventBus,
             dispatcher: this.dispatcher,
             accounts: this.accounts,
             render: this.render,
             triggerTimeoutMs: config.kernel?.handlerTimeout, // 插件规则执行超时
-            policy: config.plugin, // 启用策略（config/plugin.yaml）
+            policy: config.plugin, // 单个插件的停用开关（config/plugin.yaml）
         });
     }
 

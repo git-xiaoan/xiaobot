@@ -8,13 +8,13 @@
  * 适配器不走这里：`adapters/<type>.yaml` 是该类适配器的启动参数默认值。
  *
  * 注意区分：
- * - `plugin.yaml` 里的 `plugins` 映射：框架对单个插件的启用开关
+ * - `plugin.yaml` 里的 `plugins` 映射：单个插件的停用开关（不写 = 启用）
  * - `config/<插件 ID>/` 目录：插件的业务配置
  */
 export const CONFIG_MODULES = Object.freeze([
-    { name: 'kernel', kind: 'object', desc: '内核：日志、动作超时、并发、去重、主人账号' },
+    { name: 'kernel', kind: 'object', desc: '内核：日志、动作超时、并发、去重' },
     { name: 'accounts', kind: 'array', desc: '适配器实例与账号：一个元素 = 一个实例' },
-    { name: 'plugin', kind: 'object', desc: '框架对插件的全局策略（默认启用、默认权限）' },
+    { name: 'plugin', kind: 'object', desc: '单个插件的停用开关' },
 ]);
 
 /** 模块名集合，用于保留字校验 */

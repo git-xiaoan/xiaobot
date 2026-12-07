@@ -57,7 +57,6 @@ async function makeManager(plugins) {
         eventBus: new EventBus(),
         dispatcher: { call: async () => ({ status: 'ok', retcode: 0, data: {}, message: '' }) },
         accounts,
-        policy: { defaults: { enabled: true }, plugins: {} },
     });
 
     return { manager, configDir: CONFIG_DIR };

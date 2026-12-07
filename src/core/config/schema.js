@@ -23,6 +23,14 @@ import { RESERVED_CONFIG_DIRS } from './modules.js';
 const ENV_PATTERN = /\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-(.*?))?\}/g;
 
 /**
+ * `kernel.log_level` 允许的取值
+ *
+ * `fatal` 来自 `logger.js` 的 LEVELS，`off` 由 manager 特判（静默不落盘）。
+ * 写错时 log4js 会静默降级到默认级别，因此必须在这里拦住。
+ */
+const LOG_LEVELS = Object.freeze(['trace', 'debug', 'info', 'warn', 'error', 'fatal', 'off']);
+
+/**
  * 适配器默认配置里禁止出现的字段
  *
  * `adapters/<type>.yaml` 只描述这类适配器怎么启动，
@@ -155,11 +163,9 @@ export function expand(config) {
             errors.push(`${at}.auto_discover 必须是布尔值`);
         }
         // 单条消息字符上限：内置指令（如 /log）按它裁剪输出。
-        // 适配器 yaml 没写时在此补齐，保证归一后的实例一定带有效值
-        if (instance.message_max_chars === undefined) {
-            instance.message_max_chars = 4000;
-        } else if (!(Number.isInteger(instance.message_max_chars) && instance.message_max_chars > 0)) {
-            errors.push(`${at}.message_max_chars 必须是正整数`);
+        // 平台各异，必须由适配器 yaml 自己声明，框架不兜底
+        if (!(Number.isInteger(instance.message_max_chars) && instance.message_max_chars > 0)) {
+            errors.push(`${at}.message_max_chars 必须是正整数（应写在 config/adapters/${type}.yaml）`);
         }
         instances[name] = instance;
 
@@ -210,6 +216,13 @@ export function collectErrors(config) {
 
     const kernel = config.kernel ?? {};
     if (!isRecord(kernel)) errors.push('kernel 必须是对象');
+
+    if (isRecord(kernel) && kernel.log_level !== undefined) {
+        const level = kernel.log_level;
+        if (typeof level !== 'string' || !LOG_LEVELS.includes(level)) {
+            errors.push(`kernel.log_level 必须是 ${LOG_LEVELS.join('|')} 之一（当前为 ${String(level)}）`);
+        }
+    }
 
     if (isRecord(kernel) && kernel.log_keep_days !== undefined) {
         const days = kernel.log_keep_days;
@@ -270,7 +283,6 @@ export function collectErrors(config) {
     if (!isRecord(plugin)) {
         errors.push('plugin 必须是对象');
     } else {
-        errors.push(...validatePluginPolicy(plugin.defaults, 'plugin.defaults'));
         const perPlugin = plugin.plugins ?? {};
         if (!isRecord(perPlugin)) {
             errors.push('plugin.plugins 必须是对象');
@@ -280,7 +292,7 @@ export function collectErrors(config) {
                     errors.push(`plugin.plugins 的键不能使用保留名: ${id}`);
                     continue;
                 }
-                errors.push(...validatePluginPolicy(policy, `plugin.plugins.${id}`));
+                errors.push(...validatePluginSwitch(policy, `plugin.plugins.${id}`));
             }
         }
     }
@@ -339,17 +351,11 @@ export function normalize(config) {
         instances,
         accounts,
         plugin: {
-            // 默认策略：全开启
-            defaults: {
-                enabled: config.plugin?.defaults?.enabled ?? true,
-            },
-            // 键 = 插件 ID
+            // 只列写了的插件；没写的默认启用（`PluginPolicy` 兜底）
             plugins: Object.fromEntries(
                 Object.entries(config.plugin?.plugins ?? {}).map(([id, policy]) => [
                     id,
-                    {
-                        enabled: policy?.enabled ?? config.plugin?.defaults?.enabled ?? true,
-                    },
+                    { enabled: policy?.enabled },
                 ])
             ),
             dirs: [PLUGINS_DIR], // 插件目录固定
@@ -384,12 +390,14 @@ function validateOwners(owner, at) {
 }
 
 /**
- * 校验单条插件策略（defaults 或 plugins.<id>）
+ * 校验单个插件的开关
+ *
+ * 只支持 `enabled`，其余字段直接报错，避免写了却不生效。
  * @param {any} policy
  * @param {string} at
  * @returns {string[]}
  */
-function validatePluginPolicy(policy, at) {
+function validatePluginSwitch(policy, at) {
     if (policy === undefined || policy === null) return [];
     if (!isRecord(policy)) return [`${at} 必须是对象`];
 
@@ -397,7 +405,6 @@ function validatePluginPolicy(policy, at) {
     if (policy.enabled !== undefined && typeof policy.enabled !== 'boolean') {
         errors.push(`${at}.enabled 必须是布尔值`);
     }
-    // 框架侧不再做权限控制，只支持 enabled；其余字段直接报错，避免写了却不生效
     for (const key of Object.keys(policy)) {
         if (key !== 'enabled') errors.push(`${at}.${key} 不是有效字段（只支持 enabled）`);
     }

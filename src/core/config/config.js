@@ -89,7 +89,7 @@ export class Config {
         return this.value.accounts;
     }
 
-    /** 插件管理策略：`{ defaults, plugins, dirs }` */
+    /** 插件开关：`{ plugins, dirs }` */
     get plugin() {
         return this.value.plugin;
     }

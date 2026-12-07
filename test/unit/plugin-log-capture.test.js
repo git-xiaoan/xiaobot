@@ -76,7 +76,6 @@ async function makeEnvironment(write) {
         eventBus: new EventBus(),
         dispatcher: { call: async () => ({ status: 'ok', retcode: 0, data: {}, message: '' }) },
         accounts: new AccountManager(),
-        policy: { defaults: { enabled: true }, plugins: {} },
         retry: { attempts: 0 },
     });
 

@@ -10,6 +10,7 @@ import { logger } from '../../shared/logger/logger.js';
  * OneBot v12 的正向 WS 与 OneBot v11 的正向 WS 在传输层完全一致：
  * 发送 `{ action, params, echo }`，接收 `{ status, retcode, data, echo }`。
  * 因此这里只做传输，事件与动作的语义翻译交给各适配器。
+ * 连接状态日志也在这里：只有传输层看得到重连次数，适配器与内核都看不到。
  */
 export class WsClient {
     #socket = null;
@@ -19,14 +20,18 @@ export class WsClient {
     #rejectReady = null;
     #stopped = false;
     #reconnectTimer = null;
+    /** 连续失败次数：连上即清零，重连日志据此报「第 N 次」 */
+    #attempt = 0;
     #handlers = {};
 
     /**
-     * @param {{ url: string, accessToken?: string, protocols?: string[], headers?: Record<string, string>,
-     *   reconnect?: { interval?: number, enabled?: boolean } }} options
+     * @param {{ url: string, name?: string, accessToken?: string, protocols?: string[],
+     *   headers?: Record<string, string>, reconnect?: { interval?: number, enabled?: boolean } }} options
      */
     constructor(options) {
         this.url = options.url;
+        /** 日志里的名字（适配器实例名） */
+        this.name = options.name ?? 'ws-client';
         this.accessToken = options.accessToken ?? '';
         this.protocols = options.protocols ?? [];
         this.headers = options.headers ?? {};
@@ -49,6 +54,7 @@ export class WsClient {
     async start(handlers) {
         this.#handlers = handlers;
         this.#stopped = false;
+        this.#attempt = 0;
         this.#ready = new Promise((resolve, reject) => {
             this.#resolveReady = resolve;
             this.#rejectReady = reject;
@@ -67,9 +73,8 @@ export class WsClient {
         this.#socket = socket;
 
         socket.on('open', () => {
-            // 首次连接由内核打「适配器 xx 已连接」，重连由 reportConnected() 补「已重新连上」；
-            // 这里只留排查用的细节
-            logger.debug(`WebSocket 已连接: ${this.url}`);
+            this.#attempt = 0;
+            logger.info(`适配器 ${this.name} 连接成功 ${this.url}`);
             this.#resolveReady?.();
             this.#resolveReady = null;
             this.#handlers.onOpen?.();
@@ -89,13 +94,24 @@ export class WsClient {
                 this.#resolveReady = null;
                 this.#rejectReady = null;
             }
-            logger.warn(`WebSocket 错误: ${error.message}`);
+            logger.debug(`WebSocket 错误: ${error.message}`);
         });
 
         socket.on('close', (code) => {
+            // open 之前就关闭（未触发 error）时也要让 start() 结束等待，否则会永久挂起
+            if (this.#resolveReady) {
+                this.#rejectReady?.(new ActionError(`WebSocket 在连接完成前关闭（code=${code}）`, RetCode.NETWORK_ERROR));
+                this.#resolveReady = null;
+                this.#rejectReady = null;
+            }
             this.#tracker.failAll(`WebSocket 已关闭（code=${code}）`);
             this.#handlers.onClose?.();
-            if (!this.#stopped && this.reconnect.enabled) this.#scheduleReconnect();
+            if (this.#stopped) return;
+            if (!this.reconnect.enabled) {
+                logger.warn(`适配器 ${this.name} 连接已断开（code=${code}），未启用重连`);
+                return;
+            }
+            this.#scheduleReconnect();
         });
     }
 
@@ -118,8 +134,9 @@ export class WsClient {
     }
 
     #scheduleReconnect() {
+        this.#attempt += 1;
         const delay = this.reconnect.interval;
-        logger.info(`${delay}ms 后重连`);
+        logger.warn(`适配器 ${this.name} 连接失败，正在重连（第 ${this.#attempt} 次），${delay}ms 后重试`);
         this.#reconnectTimer = setTimeout(() => {
             this.#reconnectTimer = null;
             this.#connect();
@@ -148,6 +165,12 @@ export class WsClient {
 
     async stop() {
         this.#stopped = true;
+        // 若 start() 还在等首连，先让它结束等待：否则调用方会永久挂起
+        if (this.#resolveReady) {
+            this.#rejectReady?.(new ActionError('适配器已停止', RetCode.NETWORK_ERROR));
+            this.#resolveReady = null;
+            this.#rejectReady = null;
+        }
         if (this.#reconnectTimer) {
             clearTimeout(this.#reconnectTimer);
             this.#reconnectTimer = null;

@@ -76,22 +76,30 @@ export class OneBot11Adapter extends Adapter {
     }
 
     async start() {
-        this.resetConnectedAnnounce();
         const transport = this.#createTransport();
         // 先保存引用：首次连接失败时传输层会自行重连，账号状态由 onOpen 纠正
         this.#transport = transport;
         try {
             await transport.start({
                 onEvent: (raw) => this.#onEvent(raw),
-                // 重连成功后把已知身份重新标在线，否则断过一次就永久显示离线
-                onOpen: () => this.reportConnected(),
+                onOpen: () => {
+                    // 重连成功后把已知身份重新标在线，否则断过一次就永久显示离线
+                    this.reportConnected();
+                    // 首次连接失败时这里是唯一一次身份发现机会，必须重试
+                    void this.#discoverSelf();
+                },
                 onClose: () => this.reportDisconnected(),
             });
+            if (this.transportKind === Transport.HTTP) {
+                // HTTP 没有长连接与 onOpen，启动成功即就绪
+                this.reportReady();
+                void this.#discoverSelf();
+            }
         } catch (error) {
-            logger.error(`onebot11 连接失败，将在后台重连: ${messageOf(error)}`);
+            // 失败原因与后续重连由传输层逐次打印，这里只留排查细节
+            logger.debug(`onebot11 首次连接未成功: ${messageOf(error)}`);
         }
         logger.debug(`onebot11 transport=${this.transportKind}, platform=${this.platform}`);
-        void this.#discoverSelf();
     }
 
     async stop() {
@@ -138,6 +146,7 @@ export class OneBot11Adapter extends Adapter {
             if (!config.url) throw new AdapterError('ws-client 需要 url 配置', { retcode: RetCode.BAD_PARAM });
             return new WsClient({
                 url: config.url,
+                name: this.id,
                 accessToken: config.access_token,
                 reconnect: config.reconnect,
             });

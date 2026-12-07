@@ -150,7 +150,7 @@ export class App {
         this.logger.debug('存储：内存实现（进程重启后丢失）');
 
         // ── 阶段二：适配器通电 ──────────────────────────────
-        await this.#connectAdapters(); // 建立连接，逐个报「已连接」
+        await this.#connectAdapters(); // 建立连接（日志由各传输层打印）
         await this.activation.activate(); // 账号绑定连接并标在线
 
         this.logger.info(`启动完毕：${this.adapters.size} 个适配器实例、${this.accounts.list().length} 个账号`);
@@ -332,7 +332,12 @@ export class App {
         return null;
     }
 
-    /** 建立连接：逐个 start，成功的当场报「已连接」 */
+    /**
+     * 建立连接
+     *
+     * 日志由各传输层自己打（`连接成功` / `正在重连（第 N 次）`），有重连能力的长连接
+     * 会持续输出进展；这里只负责「连上了就调连接后钩子」，不再重复播报。
+     */
     async #connectAdapters() {
         for (const [id, adapter] of [...this.adapters]) {
             this.logger.debug(`${id} 正在连接…`);
@@ -346,21 +351,12 @@ export class App {
                 continue;
             }
 
-            // 端点与传输方式合成一行
-            const endpoint = adapter.endpoint;
-            const transport = adapter.transportKind;
-            const detail = [endpoint, transport ? `[${transport}]` : ''].filter(Boolean).join(' ');
-            if (adapter.connected) {
-                this.logger.info(`适配器 ${id} 已连接${detail ? ` ${detail}` : ''}`);
-                // 连接确认后的钩子（如开控制台）；未连通时跳过，等重连
-                try {
-                    await adapter.onConnected?.();
-                } catch (error) {
-                    this.logger.warn(`${id} 连接后处理失败: ${messageOf(error)}`);
-                }
-            } else {
-                // start() 不因首次连接失败而抛错：实例保留，等传输层重连
-                this.logger.warn(`适配器 ${id} 暂未连通，已转入后台重连${detail ? ` ${detail}` : ''}`);
+            // 连接确认后的钩子（如开控制台）；未连通时跳过，等重连
+            if (!adapter.connected) continue;
+            try {
+                await adapter.onConnected?.();
+            } catch (error) {
+                this.logger.warn(`${id} 连接后处理失败: ${messageOf(error)}`);
             }
         }
     }

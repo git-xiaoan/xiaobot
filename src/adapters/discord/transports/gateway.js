@@ -31,13 +31,17 @@ export class DiscordGatewayTransport {
     #handlers = {};
     /** @type {Array<(userId: string | null) => void>} */
     #readyWaiters = [];
+    /** 连续失败次数：连上即清零 */
+    #attempt = 0;
 
     /**
-     * @param {{ url?: string, token: string, intents: number,
+     * @param {{ url?: string, name?: string, token: string, intents: number,
      *   reconnect?: { enabled?: boolean, interval?: number } }} options
      */
     constructor(options) {
         this.url = options.url || DEFAULT_GATEWAY_URL;
+        /** 日志里的名字（适配器实例名） */
+        this.name = options.name ?? 'discord';
         this.token = options.token;
         this.intents = options.intents;
         const reconnect = options.reconnect ?? {};
@@ -67,6 +71,7 @@ export class DiscordGatewayTransport {
     async start(handlers = {}) {
         this.#handlers = handlers;
         this.#stopped = false;
+        this.#attempt = 0;
         this.#connect();
     }
 
@@ -93,9 +98,8 @@ export class DiscordGatewayTransport {
         this.#socket = socket;
 
         socket.on('open', () => {
-            // 首次连接由内核打「适配器 xx 已连接」，重连由 reportConnected() 补「已重新连上」；
-            // 传输层只留排查用的细节
-            logger.debug(`Discord Gateway 已连接: ${this.url}`);
+            this.#attempt = 0;
+            logger.info(`适配器 ${this.name} 连接成功 ${this.url}`);
             this.#handlers.onOpen?.();
         });
 
@@ -108,16 +112,21 @@ export class DiscordGatewayTransport {
         });
 
         socket.on('error', (error) => {
-            logger.warn(`Discord Gateway 错误: ${error.message}`);
+            logger.debug(`Discord Gateway 错误: ${error.message}`);
         });
 
         socket.on('close', (code, reason) => {
             if (this.#socket !== socket) return;
             this.#socket = null;
             this.#stopHeartbeat();
-            logger.warn(`Discord Gateway 已断开（code=${code}${reason?.length ? `, ${reason}` : ''}）`);
+            logger.debug(`Discord Gateway 已断开（code=${code}${reason?.length ? `, ${reason}` : ''}）`);
             this.#handlers.onClose?.();
-            if (!this.#stopped) this.#scheduleReconnect();
+            if (this.#stopped) return;
+            if (!this.reconnect.enabled) {
+                logger.warn(`适配器 ${this.name} 连接已断开（code=${code}），未启用重连`);
+                return;
+            }
+            this.#scheduleReconnect();
         });
     }
 
@@ -152,13 +161,13 @@ export class DiscordGatewayTransport {
                 break;
 
             case 7:
-                logger.warn('Discord Gateway 要求重连（op=7）');
-                this.#forceReconnect();
+                logger.debug('Discord Gateway 要求重连（op=7）');
+                this.#forceReconnect('收到服务端重连指令');
                 break;
 
             case 9:
-                logger.warn('Discord Gateway 会话失效（op=9），将重新 identify');
-                this.#forceReconnect();
+                logger.debug('Discord Gateway 会话失效（op=9），将重新 identify');
+                this.#forceReconnect('会话失效');
                 break;
 
             case 0:
@@ -184,7 +193,7 @@ export class DiscordGatewayTransport {
                 return;
             }
             this.#selfId = String(userId);
-            logger.info(`Discord READY: ${data?.user?.username ?? ''} (${this.#selfId})`);
+            logger.debug(`Discord READY: ${data?.user?.username ?? ''} (${this.#selfId})`);
             this.#settleReady(this.#selfId);
             this.#handlers.onReady?.({ user_id: this.#selfId });
             return;
@@ -249,7 +258,7 @@ export class DiscordGatewayTransport {
     }
 
     /** 主动重连：不 resume，直接重新握手 */
-    #forceReconnect() {
+    #forceReconnect(reason = '连接失败') {
         const socket = this.#socket;
         this.#socket = null;
         this.#stopHeartbeat();
@@ -262,16 +271,17 @@ export class DiscordGatewayTransport {
             }
         }
         if (this.#stopped) return;
-        this.#scheduleReconnect();
+        this.#scheduleReconnect(reason);
     }
 
     /** 固定间隔重连 */
-    #scheduleReconnect() {
+    #scheduleReconnect(reason = '连接失败') {
         if (this.#stopped || !this.reconnect.enabled) return;
         if (this.#reconnectTimer) return;
 
+        this.#attempt += 1;
         const delay = this.reconnect.interval;
-        logger.info(`Discord Gateway 将在 ${delay}ms 后重连`);
+        logger.warn(`适配器 ${this.name} ${reason}，正在重连（第 ${this.#attempt} 次），${delay}ms 后重试`);
         this.#reconnectTimer = setTimeout(() => {
             this.#reconnectTimer = null;
             this.#connect();

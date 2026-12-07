@@ -15,8 +15,8 @@ import { CACHE_DIR } from '../../shared/paths.js';
  * 子类必须声明静态 `type`，与 `accounts.yaml` 里的 `type` 对应。
  *
  * 子类至少要覆盖：`start` / `stop` / `callAction` / `setCapabilities`。
- * 其余（`init` / `onConnected` / `reportConnected` / `listAccounts` / `transportKind` / `endpoint`）
- * 都有默认实现。
+ * 其余（`init` / `onConnected` / `reportConnected` / `reportDisconnected` / `reportReady` /
+ * `listAccounts` / `transportKind` / `endpoint`）都有默认实现。
  */
 export class Adapter {
     static type = 'unknown';
@@ -137,7 +137,7 @@ export class Adapter {
     }
 
     /**
-     * 连接端点描述，写进「已连接」日志
+     * 连接端点描述，写进「已就绪」日志
      *
      * 默认取 `url`；服务端类传输（ws-server / webhook）用 `host:port`。
      */
@@ -199,31 +199,27 @@ export class Adapter {
         this.reportAll(AccountStatus.OFFLINE, reason);
     }
 
-    /** 首次连接是否已由内核报过（`start()` 每次重置） */
-    #announced = false;
-
-    /** 重置首次连接播报标记：适配器实例被重复启动时调用 */
-    resetConnectedAnnounce() {
-        this.#announced = false;
-    }
-
     /**
      * 传输层每次连上时调用
      *
-     * 首次连接由内核在 `start()` 返回后统一报「适配器 xx 已连接」；重连是传输层
-     * 自己发起的，内核看不到，因此从第二次起在这里补一行「已重新连上」。
-     * 两种情况下都要把账号标回在线，否则断过一次就永久显示离线。
+     * 只负责把账号标回在线：连上与重连的日志由传输层打印（它掌握重连次数），
+     * 因此这里不输出日志，也就不会与传输层重复。
      */
     reportConnected() {
-        if (!this.#announced) {
-            this.#announced = true;
-        } else {
-            const endpoint = this.endpoint;
-            const transport = this.transportKind;
-            const detail = [endpoint, transport ? `[${transport}]` : ''].filter(Boolean).join(' ');
-            logger.info(`适配器 ${this.id} 已重新连上${detail ? ` ${detail}` : ''}`);
-        }
         this.reportAll(AccountStatus.ONLINE, 'adapter');
+    }
+
+    /**
+     * 传输层能立刻确认监听成功、却不会再有「连上」事件的场合调用（服务端监听 / HTTP）
+     *
+     * 这类传输启动成功即视为就绪，没有重连概念，因此由适配器在 `start()` 末尾打一行。
+     * 有 `onOpen` 的传输（正向 WS、各类网关）用 `连接成功` 那句，轮询由轮询循环自己报。
+     */
+    reportReady() {
+        const endpoint = this.endpoint;
+        const transport = this.transportKind;
+        const detail = [endpoint, transport ? `[${transport}]` : ''].filter(Boolean).join(' ');
+        logger.info(`适配器 ${this.id} 已就绪${detail ? ` ${detail}` : ''}`);
     }
 
     /**
@@ -239,7 +235,7 @@ export class Adapter {
     /**
      * 连接已对外确认之后调用的钩子
      *
-     * 内核在打印 `适配器 xx 已连接` 之后才调用它，适合做「连接成功后才成立」的事
+     * 内核确认适配器连通之后调用，适合做「连接成功后才成立」的事
      * （如开交互式控制台、发起首次同步）。
      */
     async onConnected() {}

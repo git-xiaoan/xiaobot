@@ -76,7 +76,6 @@ export class DiscordAdapter extends Adapter {
     }
 
     async start() {
-        this.resetConnectedAnnounce();
         const transport = this.#createTransport();
         this.#transport = transport;
 
@@ -88,8 +87,8 @@ export class DiscordAdapter extends Adapter {
                 onClose: () => this.reportDisconnected(),
             });
         } catch (error) {
-            // 连接失败时传输层会自行重连，这里只记日志，不中断启动
-            logger.error(`discord 连接失败，将在后台重连: ${messageOf(error)}`);
+            // 连接失败时传输层会自行重连，这里只留排查细节
+            logger.debug(`discord 首次连接未成功: ${messageOf(error)}`);
         }
 
         this.#started = true;
@@ -153,6 +152,7 @@ export class DiscordAdapter extends Adapter {
     #createTransport() {
         return new DiscordGatewayTransport({
             url: this.config.gateway_url || DEFAULT_GATEWAY_URL,
+            name: this.id,
             token: this.config.token,
             intents: this.#intents(),
             reconnect: this.#reconnectOptions(),

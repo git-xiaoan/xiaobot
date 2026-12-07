@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
+import { WebSocketServer } from 'ws';
 import { parse } from 'yaml';
 import { Adapter } from '../../src/core/adapter/adapter.js';
 import { AdapterCapabilities } from '../../src/core/adapter/capabilities.js';
@@ -9,6 +10,8 @@ import { AdapterRegistry } from '../../src/core/adapter/registry.js';
 import { createAdapterContext } from '../../src/core/adapter/context.js';
 import { connectionIdOf } from '../../src/core/account/account.js';
 import { registerBuiltinAdapters } from '../../src/adapters/index.js';
+import { WsClient } from '../../src/adapters/shared/ws-client.js';
+import { waitFor } from '../helpers/adapter-harness.js';
 import { ConfigError } from '../../src/shared/errors.js';
 import { RetCode } from '../../src/shared/retcode.js';
 import { DEFAULTS_DIR } from '../../src/shared/paths.js';
@@ -262,4 +265,97 @@ test('onebot12 的 endpoint：服务端报监听地址，客户端报目标地�
         context: null,
     });
     assert.equal(client.endpoint, 'ws://127.0.0.1:3001');
+});
+
+// ── 连接日志分工 ───────────────────────────────────────────
+
+function plainAdapter() {
+    const registry = new AdapterRegistry().register('plain', (options) => new Adapter(options));
+    return registry.create('plain', { id: 'plain', config: {}, context: null });
+}
+
+test('reportConnected 只标账号在线，不打印日志（日志归传输层）', (t) => {
+    const lines = captureLogs(t);
+    const adapter = plainAdapter();
+    adapter.reportConnected();
+    assert.equal(lines.length, 0);
+});
+
+test('reportReady 打一行「已就绪」，带端点与传输方式', (t) => {
+    const lines = captureLogs(t);
+    const adapter = plainAdapter();
+    adapter.reportReady();
+    assert.equal(lines.length, 1);
+    assert.match(lines[0], /适配器 plain 已就绪/);
+});
+
+test('基类 connected 恒为 true（无长连接的适配器据此判定）', () => {
+    assert.equal(plainAdapter().connected, true);
+});
+
+// ── 传输层连接日志 ─────────────────────────────────────────
+
+test('WsClient：连上打「连接成功」，断开后按次数打「正在重连」，重连成功计数清零', async (t) => {
+    const lines = captureLogs(t);
+    const server = new WebSocketServer({ port: 0, host: '127.0.0.1' });
+    await new Promise((resolve) => server.once('listening', resolve));
+    const { port } = server.address();
+
+    const client = new WsClient({
+        url: `ws://127.0.0.1:${port}`,
+        name: 'ob11-test',
+        reconnect: { interval: 20 },
+    });
+    t.after(async () => {
+        await client.stop();
+        server.close();
+    });
+
+    await client.start({ onEvent: () => {} });
+    assert.ok(
+        lines.some((line) => line.includes('适配器 ob11-test 连接成功')),
+        '首次连接成功要打日志'
+    );
+
+    /** 踢掉当前所有连接，模拟服务端断开 */
+    const kick = () => {
+        for (const socket of server.clients) {
+            socket.terminate();
+        }
+    };
+    const countReconnect = (n) => lines.filter((line) => line.includes(`（第 ${n} 次）`)).length;
+
+    kick();
+    await waitFor(() => countReconnect(1) >= 1, { message: '未打印第 1 次重连' });
+    assert.match(
+        lines.find((line) => line.includes('（第 1 次）')),
+        /连接失败，正在重连（第 1 次），20ms 后重试/
+    );
+
+    // 重连成功后次数清零：再断开一次仍然报「第 1 次」
+    await waitFor(() => server.clients.size > 0, { message: '重连未成功' });
+    kick();
+    await waitFor(() => countReconnect(1) >= 2, { message: '重连成功后计数未清零' });
+});
+
+test('WsClient：首连还没成功就 stop()，start() 不会永久挂起', async () => {
+    // 用一个必然连不上的端口：start() 会一直等首连
+    const client = new WsClient({
+        url: 'ws://127.0.0.1:1',
+        name: 'unreachable',
+        reconnect: { interval: 20 },
+    });
+
+    const started = client.start({ onEvent: () => {} }).then(
+        () => 'resolved',
+        (error) => (error?.message ? 'rejected' : 'rejected')
+    );
+
+    // 不 await start()，直接停；它必须自行结束
+    await client.stop();
+    const outcome = await Promise.race([
+        started,
+        new Promise((resolve) => setTimeout(() => resolve('hung'), 1000)),
+    ]);
+    assert.equal(outcome, 'rejected', 'stop() 应当让等待中的 start() 结束');
 });

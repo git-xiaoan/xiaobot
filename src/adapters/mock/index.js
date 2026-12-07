@@ -104,13 +104,15 @@ export class MockAdapter extends Adapter {
         }
 
         logger.debug(`mock 会话：${this.#context.detailType}，发送者：${this.#sender}`);
+        // 没有外部连接，启动完成即就绪
+        this.reportReady();
     }
 
     /**
      * 连接确认后开控制台
      *
-     * 放在这里而不是 `start()`：内核会先打 `适配器 <实例名> 已连接`，
-     * 再打控制台提示，日志顺序才符合「先连上、再能用」。
+     * 放在这里而不是 `start()`：日志上「已就绪」在前、控制台提示在后，
+     * 顺序才符合「先能接收、再开交互」。
      */
     async onConnected() {
         if (this.config.console === false || !process.stdin.isTTY) return;

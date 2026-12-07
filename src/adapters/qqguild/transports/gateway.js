@@ -30,15 +30,21 @@ export class GatewayTransport {
     #readyInfo = null;
     #readyResolve = null;
     #readyPromise;
+    /** 连续失败次数：连上即清零 */
+    #attempt = 0;
+    /** 主动重连的原因：`#requestReconnect` 写入，`#onClose` 读走后清空 */
+    #closeReason = '';
 
     /**
-     * @param {{ gatewayUrl?: string, rest: any, intents: number,
+     * @param {{ gatewayUrl?: string, name?: string, rest: any, intents: number,
      *   reconnect?: { enabled?: boolean, interval?: number },
      *   onReady?: (d: any) => void, onDispatch?: (payload: any) => void,
      *   onOpen?: () => void, onClose?: () => void }} options
      */
     constructor(options) {
         this.gatewayUrl = options.gatewayUrl ?? '';
+        /** 日志里的名字（适配器实例名） */
+        this.name = options.name ?? 'qqguild';
         this.rest = options.rest;
         this.intents = options.intents;
         this.onReady = options.onReady;
@@ -70,6 +76,13 @@ export class GatewayTransport {
      */
     async start() {
         this.#stopped = false;
+        this.#attempt = 0;
+        this.#closeReason = '';
+        this.#readyInfo = null;
+        // 重建等待通道：stop() 会把它 resolve 掉，重新启动后要能再等一次
+        this.#readyPromise = new Promise((resolve) => {
+            this.#readyResolve = resolve;
+        });
         const url = await this.#resolveUrl();
         this.gatewayUrl = url;
         await this.#open(url);
@@ -97,6 +110,10 @@ export class GatewayTransport {
     /** 关闭连接并停止重连，可重复调用 */
     async stop() {
         this.#stopped = true;
+        this.#closeReason = '';
+        // 放行仍在等 READY 的调用方：停止后不会再有 READY
+        this.#readyResolve?.(null);
+        this.#readyResolve = null;
         if (this.#reconnectTimer) {
             clearTimeout(this.#reconnectTimer);
             this.#reconnectTimer = null;
@@ -155,9 +172,8 @@ export class GatewayTransport {
             this.#socket = socket;
 
             socket.on('open', () => {
-                // 首次连接由内核打「适配器 xx 已连接」，重连由 reportConnected() 补「已重新连上」；
-                // 传输层只留排查用的细节
-                logger.debug('QQ 频道网关已连接');
+                this.#attempt = 0;
+                logger.info(`适配器 ${this.name} 连接成功 ${url}`);
                 this.onOpen?.();
                 settle(null);
             });
@@ -191,22 +207,29 @@ export class GatewayTransport {
         this.#socket = null;
         if (this.#stopped) return;
 
-        logger.warn(`QQ 频道网关已断开（code=${code}）`);
+        logger.debug(`QQ 频道网关已断开（code=${code}）`);
         this.onClose?.();
-        this.#scheduleReconnect();
+        if (!this.reconnect.enabled) {
+            logger.warn(`适配器 ${this.name} 连接已断开（code=${code}），未启用重连`);
+            return;
+        }
+        const reason = this.#closeReason || '连接失败';
+        this.#closeReason = '';
+        this.#scheduleReconnect(reason);
     }
 
-    #scheduleReconnect() {
+    #scheduleReconnect(reason = '连接失败') {
         if (this.#stopped || !this.reconnect.enabled || this.#reconnectTimer) return;
 
+        this.#attempt += 1;
         const delay = this.reconnect.interval;
-        logger.info(`${delay}ms 后重连 QQ 频道网关`);
+        logger.warn(`适配器 ${this.name} ${reason}，正在重连（第 ${this.#attempt} 次），${delay}ms 后重试`);
 
         this.#reconnectTimer = setTimeout(() => {
             this.#reconnectTimer = null;
             if (this.#stopped) return;
             this.#open(this.gatewayUrl).catch((error) => {
-                logger.warn(`QQ 频道网关重连失败: ${error.message}`);
+                logger.debug(`QQ 频道网关重连失败: ${error.message}`);
                 this.#scheduleReconnect();
             });
         }, delay);
@@ -247,13 +270,13 @@ export class GatewayTransport {
                 break;
 
             case 7:
-                logger.warn('QQ 频道网关要求重连（op=7）');
-                this.#requestReconnect();
+                logger.debug('QQ 频道网关要求重连（op=7）');
+                this.#requestReconnect('收到服务端重连指令');
                 break;
 
             case 9:
-                logger.warn('QQ 频道会话失效（op=9），将重新鉴权');
-                this.#requestReconnect();
+                logger.debug('QQ 频道会话失效（op=9），将重新鉴权');
+                this.#requestReconnect('会话失效');
                 break;
 
             default:
@@ -281,7 +304,7 @@ export class GatewayTransport {
         } catch (error) {
             this.#identified = false;
             logger.error(`QQ 频道网关鉴权失败: ${error instanceof Error ? error.message : error}`);
-            this.#requestReconnect();
+            this.#requestReconnect('鉴权失败');
         }
     }
 
@@ -324,14 +347,18 @@ export class GatewayTransport {
     }
 
     /** 触发一次重连；不做 session resume，重连后重新 identify */
-    #requestReconnect() {
+    #requestReconnect(reason = '连接失败') {
+        // 原因透传给 close 处理器：主动关闭后接的重连日志要写清为什么
+        this.#closeReason = reason;
         const socket = this.#socket;
         if (!socket) {
-            this.#scheduleReconnect();
+            this.#scheduleReconnect(reason);
+            this.#closeReason = '';
             return;
         }
         if (socket.readyState === WebSocket.CLOSED) {
-            this.#scheduleReconnect();
+            this.#scheduleReconnect(reason);
+            this.#closeReason = '';
             return;
         }
         socket.close();

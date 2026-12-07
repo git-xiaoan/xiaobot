@@ -72,7 +72,6 @@ import { messageOf } from '../../shared/util.js';
     }
 
     async start() {
-        this.resetConnectedAnnounce();
         const transport = this.#createTransport();
         // 先保存引用：ws-client 首次连接失败时传输层会自行重连
         this.#transport = transport;
@@ -85,7 +84,11 @@ import { messageOf } from '../../shared/util.js';
                 onEvent: (event) => this.#onEvent(event),
                 ...(monitor
                     ? {
-                          onOpen: () => this.reportConnected(),
+                          onOpen: () => {
+                              this.reportConnected();
+                              // 首次连接失败时这里是唯一一次身份发现机会，必须重试
+                              void this.#discoverSelf();
+                          },
                           onClose: () => this.reportDisconnected(),
                       }
                     : {}),
@@ -93,12 +96,16 @@ import { messageOf } from '../../shared/util.js';
         } catch (error) {
             // 仅 ws-client 会在后台自动重连；服务端 / HTTP 启动失败是配置或端口问题，照常抛出
             if (!monitor) throw error;
-            logger.error(`onebot12 连接失败，将在后台重连: ${messageOf(error)}`);
+            // 失败原因与后续重连由传输层逐次打印，这里只留排查细节
+            logger.debug(`onebot12 首次连接未成功: ${messageOf(error)}`);
+        }
+        if (!monitor) {
+            // 服务端监听 / HTTP 没有 onOpen，启动成功即就绪
+            this.reportReady();
+            // 主动发现账号；失败不影响启动（多账号共享连接时可能返回 10101）
+            void this.#discoverSelf();
         }
         logger.debug(`onebot12 transport=${this.transportKind}`);
-
-        // 主动发现账号；失败不影响启动（多账号共享连接时可能返回 10101）
-        void this.#discoverSelf();
     }
 
     async stop() {
@@ -140,6 +147,7 @@ import { messageOf } from '../../shared/util.js';
                 if (!config.url) throw new AdapterError('ws-client 需要 url 配置', { retcode: RetCode.BAD_PARAM });
                 return new WsClient({
                     url: config.url,
+                    name: this.id,
                     accessToken: config.access_token,
                     protocols: config.protocols,
                     reconnect: config.reconnect,
@@ -148,6 +156,7 @@ import { messageOf } from '../../shared/util.js';
             case Transport.WS_SERVER:
                 return new WsServerTransport({
                     host: config.host,
+                    name: this.id,
                     port: config.port,
                     path: config.path,
                     accessToken: config.access_token,

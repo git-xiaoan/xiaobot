@@ -71,6 +71,8 @@ export class TelegramAdapter extends Adapter {
     async start() {
         this.#transport = this.#createTransport();
         await this.#transport.start({ onUpdate: (update) => this.#onUpdate(update) });
+        // polling 的连接日志由轮询循环自行报（首次成功才说明真连上了）；webhook 监听成功即就绪
+        if (this.transportKind !== 'polling') this.reportReady();
         logger.debug(`telegram transport=${this.transportKind}`);
 
         // 自身账号发现失败不阻塞启动：可能是 token 未生效或网络不通
@@ -185,6 +187,7 @@ export class TelegramAdapter extends Adapter {
         const polling = config.polling ?? {};
         return new PollingTransport({
             rest: this.#rest,
+            name: this.id,
             timeout: polling.timeout,
             limit: polling.limit,
             interval: polling.interval,

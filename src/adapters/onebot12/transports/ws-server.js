@@ -23,6 +23,8 @@ export class WsServerTransport {
 
     constructor(options) {
         this.host = options.host ?? '0.0.0.0';
+        /** 日志里的名字（适配器实例名） */
+        this.name = options.name ?? 'onebot12';
         this.port = options.port ?? 0;
         this.path = options.path ?? '/';
         this.accessToken = options.accessToken ?? '';
@@ -78,7 +80,7 @@ export class WsServerTransport {
     #attach(ws) {
         const entry = { tracker: new EchoTracker('wsr-'), selfKeys: new Set() };
         this.#clients.set(ws, entry);
-        logger.info(`实现端已接入（当前 ${this.#clients.size} 条连接）`);
+        logger.info(`适配器 ${this.name} 实现端已接入（当前 ${this.#clients.size} 条连接）`);
 
         ws.on('message', (data, isBinary) => {
             if (isBinary) {
@@ -91,7 +93,7 @@ export class WsServerTransport {
         ws.on('close', () => {
             entry.tracker.failAll('实现端连接已关闭');
             this.#clients.delete(ws);
-            logger.info(`实现端已断开（剩余 ${this.#clients.size} 条连接）`);
+            logger.info(`适配器 ${this.name} 实现端已断开（剩余 ${this.#clients.size} 条连接）`);
         });
 
         ws.on('error', (error) => {

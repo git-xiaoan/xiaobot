@@ -18,14 +18,20 @@ export class PollingTransport {
     #controller = null;
     #stopped = false;
     #offset = 0;
+    /** 连续失败次数：连上即清零 */
+    #attempt = 0;
+    /** 当前是否已连通：首次成功也要报一次，断开后重新计次 */
+    #online = false;
     /** 退避等待的取消函数：stop() 时立即唤醒，不等 interval 走完 */
     #wake = null;
 
     /**
-     * @param {{ rest: any, timeout?: number, limit?: number, interval?: number }} options
+     * @param {{ rest: any, name?: string, timeout?: number, limit?: number, interval?: number }} options
      */
     constructor(options) {
         this.#rest = options.rest;
+        /** 日志里的名字（适配器实例名） */
+        this.name = options.name ?? 'telegram';
         this.#timeout = options.timeout ?? 30;
         this.#limit = options.limit ?? 100;
         this.#interval = options.interval ?? 300;
@@ -47,6 +53,8 @@ export class PollingTransport {
      */
     async start(handlers) {
         this.#stopped = false;
+        this.#attempt = 0;
+        this.#online = false;
         this.#loop = this.#run(handlers.onUpdate);
         handlers.onReady?.();
         return this;
@@ -70,9 +78,19 @@ export class PollingTransport {
             if (this.#stopped) return;
 
             if (!result.ok) {
-                logger.warn(`getUpdates 失败：${result.message}`);
+                this.#online = false;
+                this.#attempt += 1;
+                logger.warn(
+                    `适配器 ${this.name} 连接失败，正在重连（第 ${this.#attempt} 次），${this.#interval}ms 后重试：${result.message}`
+                );
                 await this.#sleep(this.#interval);
                 continue;
+            }
+
+            if (!this.#online) {
+                this.#online = true;
+                this.#attempt = 0;
+                logger.info(`适配器 ${this.name} 连接成功`);
             }
 
             const updates = Array.isArray(result.data) ? result.data : [];

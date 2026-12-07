@@ -69,9 +69,8 @@ export class QqGuildAdapter extends Adapter {
 
     /** 启动网关并等待 READY；凭证失败时保持离线而不抛错 */
     async start() {
-        // 已在运行时保留播报状态：此时没有重新连接，不该把下一条当成首次
+        // 已在运行时直接返回
         if (this.#transport) return;
-        this.resetConnectedAnnounce();
 
         if (this.transportKind !== 'gateway') {
             logger.error(`qqguild 不支持的 transport: ${this.transportKind}，适配器将保持离线`);
@@ -96,6 +95,7 @@ export class QqGuildAdapter extends Adapter {
         }
 
         const transport = new GatewayTransport({
+            name: this.id,
             gatewayUrl: this.config.gateway_url ? String(this.config.gateway_url) : '',
             rest,
             intents: this.#intents(),
@@ -110,8 +110,8 @@ export class QqGuildAdapter extends Adapter {
         try {
             await transport.start();
         } catch (error) {
-            // 连接失败时传输层会自行重连，这里只记录日志
-            logger.error(`qqguild 网关连接失败: ${messageOf(error)}`);
+            // 连接失败时传输层会自行重连，这里只留排查细节
+            logger.debug(`qqguild 首次连接未成功: ${messageOf(error)}`);
         }
 
         if (transport.connected) {
@@ -213,7 +213,7 @@ export class QqGuildAdapter extends Adapter {
         this.#accounts.set(`${self.platform}:${self.user_id}`, { self, online: true });
         this.context?.discoverAccount?.(self);
         this.context?.reportStatus?.(self, 'online', 'READY');
-        logger.info(`QQ 频道机器人已就绪: ${self.platform}:${self.user_id}`);
+        logger.debug(`QQ 频道机器人已就绪: ${self.platform}:${self.user_id}`);
     }
 
     async #onDispatch(payload) {

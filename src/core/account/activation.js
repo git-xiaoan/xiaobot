@@ -8,7 +8,7 @@
 import { accountIdOf } from './account.js';
 import { AccountStatus } from './status.js';
 import { messageOf } from '../../shared/util.js';
-import { normalizeOwners } from '../../shared/validate.js';
+import { isRecord, normalizeOwners } from '../../shared/validate.js';
 import { logger } from '../../shared/logger/logger.js';
 
 /**
@@ -176,8 +176,8 @@ export class AccountActivation {
                 self,
                 adapterId,
                 owner: normalizeOwners(instance.owner),
-                limits: instance.limits ?? {},
-                features: instance.features ?? {},
+                limits: isRecord(instance.limits) ? instance.limits : {},
+                features: isRecord(instance.features) ? instance.features : {},
             });
             this.#accounts.bindConnection(id, connectionIdOf(adapterId, self));
             this.#accounts.setStatus(id, AccountStatus.ONLINE, 'auto-discover');

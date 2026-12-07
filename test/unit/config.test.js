@@ -241,6 +241,72 @@ test('实例级 owner 写法非法时被拒绝', () => {
     assert.ok(errors.some((error) => error.includes('accounts[0].owner 必须是数组')));
 });
 
+test('实例级 limits/features 被声明式账号继承，账号级逐字段覆盖', () => {
+    const config = normalize({
+        adapters: { mock: { message_max_chars: 4000 } },
+        accounts: [
+            {
+                type: 'mock',
+                limits: { qps: 5 },
+                features: { 'message.delete': true },
+                accounts: [
+                    { platform: 'mock', user_id: '1' },
+                    { platform: 'mock', user_id: '2', limits: { min_interval: 1000 } },
+                    { platform: 'mock', user_id: '3', limits: { qps: 1 }, features: { 'message.delete': false } },
+                ],
+            },
+        ],
+    });
+
+    assert.deepEqual(config.accounts[0].limits, { qps: 5 }, '没写时继承实例级');
+    assert.deepEqual(config.accounts[0].features, { 'message.delete': true });
+    assert.deepEqual(config.accounts[1].limits, { qps: 5, min_interval: 1000 }, '账号补充的字段与实例级合并');
+    assert.deepEqual(config.accounts[2].limits, { qps: 1 }, '同名字段由账号覆盖');
+    assert.deepEqual(config.accounts[2].features, { 'message.delete': false });
+});
+
+test('limits 只接受非负数字，写错不会被静默当成 0', () => {
+    const base = (limits) => ({
+        adapters: { mock: { message_max_chars: 4000 } },
+        accounts: [{ type: 'mock', limits, accounts: [{ platform: 'mock', user_id: '1' }] }],
+    });
+
+    assert.deepEqual(collectErrors(base({ qps: 3, min_interval: 1000 })), [], '合法值通过');
+    assert.deepEqual(collectErrors(base({ qps: 0, min_interval: 0 })), [], '0 表示关闭该项，合法');
+    for (const bad of [{ min_interval: '2s' }, { qps: '5' }, { qps: -1 }, { minInterval: null }]) {
+        assert.ok(
+            collectErrors(base(bad)).some((error) => error.includes('limits')),
+            `${JSON.stringify(bad)} 应被拒绝`
+        );
+    }
+    assert.ok(collectErrors(base(5)).some((error) => error.includes('limits 必须是对象')));
+    assert.ok(
+        collectErrors(base({ min_intervals: 100 })).some((error) => error.includes('不是有效字段')),
+        '字段名拼错必须报错，否则会静默不限流'
+    );
+
+    // 账号级同样校验
+    const accountLevel = collectErrors({
+        adapters: { mock: { message_max_chars: 4000 } },
+        accounts: [{ type: 'mock', accounts: [{ platform: 'mock', user_id: '1', limits: { qps: -3 } }] }],
+    });
+    assert.ok(accountLevel.some((error) => error.includes('limits.qps 必须是非负数字')));
+});
+
+test('features 必须是布尔映射', () => {
+    const base = (features) => ({
+        adapters: { mock: { message_max_chars: 4000 } },
+        accounts: [{ type: 'mock', features, accounts: [{ platform: 'mock', user_id: '1' }] }],
+    });
+
+    assert.deepEqual(collectErrors(base({ 'message.delete': true })), []);
+    assert.ok(collectErrors(base('message.delete')).some((error) => error.includes('features 必须是对象')));
+    assert.ok(
+        collectErrors(base({ 'message.delete': 'yes' })).some((error) => error.includes('必须是布尔值')),
+        '值不是布尔要报错'
+    );
+});
+
 test('账号 self 重复会被拒绝', () => {
     const errors = collectErrors({
         adapters: { mock: { message_max_chars: 4000 } },

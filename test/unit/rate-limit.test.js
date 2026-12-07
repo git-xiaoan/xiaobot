@@ -101,6 +101,36 @@ test('prune 清理久未使用的目标', async () => {
     assert.ok(Date.now() - started < 10);
 });
 
+test('prune 默认窗口不会短于 min_interval，避免间隔未走完就放行', async () => {
+    const realNow = Date.now;
+    let fakeNow = 1_000_000;
+    Date.now = () => fakeNow;
+
+    try {
+        const TEN_MINUTES = 10 * 60_000;
+        // 间隔比默认清理窗口长 1 秒，剩余等待只有 500ms，测试不会挂住进程
+        const limiter = new RateLimiter({ minInterval: TEN_MINUTES + 1000 });
+        await limiter.acquire('long');
+
+        // 快进到「已超过 10 分钟、但间隔还差 500ms」
+        fakeNow += TEN_MINUTES + 500;
+        limiter.prune();
+
+        let resolved = false;
+        const pending = limiter.acquire('long').then(() => {
+            resolved = true;
+        });
+        await new Promise((resolve) => setImmediate(resolve));
+        assert.equal(resolved, false, '间隔未走完不应放行');
+
+        // 让剩余等待跑完，避免留下悬挂定时器
+        Date.now = realNow;
+        await pending;
+    } finally {
+        Date.now = realNow;
+    }
+});
+
 test('targetOf 按会话维度生成限流键', () => {
     assert.equal(targetOf('send_message', { detail_type: 'group', group_id: '10001' }), 'group:10001');
     assert.equal(targetOf('send_message', { detail_type: 'private', user_id: '20001' }), 'private:20001');

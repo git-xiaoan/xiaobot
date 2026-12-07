@@ -3,10 +3,11 @@
  *
  * 两个维度：
  *
- * - **令牌桶**（`qps`）：账号整体发送速率，允许小幅突发
- * - **单目标间隔**（`min_interval`）：同一个群/私聊两次发送之间的最小间隔
+ * - **令牌桶**（`qps`）：账号整体动作速率，允许小幅突发
+ * - **单目标间隔**（`min_interval`）：同一个目标两次动作之间的最小间隔
  *
- * 两者都为 0 时 `acquire()` 直接返回。排队粒度是目标，不是账号。
+ * 两者都为 0 时 `acquire()` 直接返回。排队粒度是目标，不是账号；
+ * 同一目标上的所有动作（发送、撤回、查询…）共用一条队列与同一个间隔。
  */
 export class RateLimiter {
     #qps;
@@ -84,8 +85,14 @@ export class RateLimiter {
         }
     }
 
-    /** 清理久未使用的目标记录，避免长期运行时 Map 无限增长 */
-    prune(olderThanMs = 10 * 60_000) {
+    /**
+     * 清理久未使用的目标记录，避免长期运行时 Map 无限增长
+     *
+     * 只清 `#lastSent`（限流键 → 上次放行时间）；仍在排队的 `#chains` 由任务自己回收。
+     * 窗口不小于 `min_interval`，否则记录会先被删掉、间隔还没走完就放行。
+     * @param {number} [olderThanMs] 保留窗口，默认取 10 分钟与 min_interval 的较大者
+     */
+    prune(olderThanMs = Math.max(10 * 60_000, this.#minInterval)) {
         const deadline = Date.now() - olderThanMs;
         for (const [target, at] of this.#lastSent) {
             if (at < deadline) this.#lastSent.delete(target);
@@ -100,6 +107,8 @@ function sleep(ms) {
 
 /**
  * 从动作请求里推导限流目标
+ *
+ * 发送类按会话取键；其它动作只要带会话 ID 也归到同一键，因此会和发送共享间隔。
  * @param {string} action
  * @param {Record<string, any>} params
  */

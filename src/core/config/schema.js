@@ -162,6 +162,8 @@ export function expand(config) {
         if (instance.auto_discover !== undefined && typeof instance.auto_discover !== 'boolean') {
             errors.push(`${at}.auto_discover 必须是布尔值`);
         }
+        errors.push(...validateLimits(instance.limits, `${at}.limits`));
+        errors.push(...validateFeatures(instance.features, `${at}.features`));
         // 单条消息字符上限：内置指令（如 /log）按它裁剪输出。
         // 平台各异，必须由适配器 yaml 自己声明，框架不兜底
         if (!(Number.isInteger(instance.message_max_chars) && instance.message_max_chars > 0)) {
@@ -187,13 +189,22 @@ export function expand(config) {
             }
 
             errors.push(...validateOwners(account.owner, where));
+            errors.push(...validateLimits(account.limits, `${where}.limits`));
+            errors.push(...validateFeatures(account.features, `${where}.features`));
             accounts.push({
                 // 与自动发现同一条命名规则
                 id: typeof account.id === 'string' && account.id ? account.id : accountIdOf(platform, userId),
                 self: { platform, user_id: String(userId) },
                 adapterId: name,
-                features: isRecord(account.features) ? account.features : {},
-                limits: isRecord(account.limits) ? account.limits : {},
+                // 账号级覆盖实例级，未写的字段沿用实例级
+                features: deepMerge(
+                    isRecord(instance.features) ? instance.features : {},
+                    isRecord(account.features) ? account.features : {}
+                ),
+                limits: deepMerge(
+                    isRecord(instance.limits) ? instance.limits : {},
+                    isRecord(account.limits) ? account.limits : {}
+                ),
                 // 账号自己写了 owner 就用它（包括空数组），没写才继承实例级
                 owner: normalizeOwners(account.owner === undefined ? instance.owner : account.owner),
             });
@@ -362,6 +373,53 @@ export function normalize(config) {
         },
         sources: emptySources(),
     };
+}
+
+/** 限流配置支持的字段：qps（次/秒）、min_interval（毫秒） */
+const LIMIT_KEYS = ['qps', 'min_interval', 'minInterval'];
+
+/**
+ * 校验限流配置
+ *
+ * 0 表示不启用该项限流；非数字与负数会让 `RateLimiter` 静默当成 0，必须拦住。
+ * @param {unknown} limits
+ * @param {string} at
+ * @returns {string[]}
+ */
+function validateLimits(limits, at) {
+    if (limits === undefined || limits === null) return [];
+    if (!isRecord(limits)) return [`${at} 必须是对象`];
+
+    const errors = [];
+    for (const [key, value] of Object.entries(limits)) {
+        if (!LIMIT_KEYS.includes(key)) {
+            errors.push(`${at}.${key} 不是有效字段（只支持 qps / min_interval）`);
+            continue;
+        }
+        if (!(typeof value === 'number' && value >= 0)) {
+            errors.push(`${at}.${key} 必须是非负数字`);
+        }
+    }
+    return errors;
+}
+
+/**
+ * 校验平台特性开关
+ *
+ * 键为特性名，值必须是布尔值；写错会被当成空对象，导致插件读不到该开关。
+ * @param {unknown} features
+ * @param {string} at
+ * @returns {string[]}
+ */
+function validateFeatures(features, at) {
+    if (features === undefined || features === null) return [];
+    if (!isRecord(features)) return [`${at} 必须是对象`];
+
+    const errors = [];
+    for (const [key, value] of Object.entries(features)) {
+        if (typeof value !== 'boolean') errors.push(`${at}.${key} 必须是布尔值`);
+    }
+    return errors;
 }
 
 /**

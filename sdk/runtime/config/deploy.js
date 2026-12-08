@@ -11,6 +11,7 @@
 import { copyFileSync, existsSync, mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { logger } from '../../../src/shared/logger/logger.js';
+import { backfillDefaults } from './backfill.js';
 
 /**
  * 把包内默认配置拷到用户目录（目标已存在则跳过）
@@ -25,6 +26,7 @@ import { logger } from '../../../src/shared/logger/logger.js';
  * @returns {{
  *   copied: string[],
  *   skipped: string[],
+ *   backfilled: string[],
  *   failed: Array<{ target: string, error: string }>,
  *   sources: Map<string, string>,
  * }} `sources` 是「用户文件名（不含扩展名）→ 包内默认文件绝对路径」
@@ -34,6 +36,7 @@ export function deployDefaults({ pluginDir, configDir, configs = [] }) {
 
     const copied = [];
     const skipped = [];
+    const backfilled = [];
     const failed = [];
     /** @type {Map<string, string>} 用户文件名 → 默认文件绝对路径 */
     const sources = new Map();
@@ -54,9 +57,12 @@ export function deployDefaults({ pluginDir, configDir, configs = [] }) {
             sources.set(key, sourceFile);
         }
 
-        // 目标已存在则跳过
+        // 目标已存在则跳过拷贝，但要把默认层新增的顶层键补进用户文件（只增不改）
         if (existsSync(targetFile)) {
             skipped.push(target);
+            if (existsSync(sourceFile) && backfillDefaults(targetFile, sourceFile).length) {
+                backfilled.push(target);
+            }
             continue;
         }
 
@@ -81,7 +87,10 @@ export function deployDefaults({ pluginDir, configDir, configs = [] }) {
         // 首次启动才会发生，属于排查细节
         logger.debug(`已部署默认配置: ${copied.join(', ')}`);
     }
-    return { copied, skipped, failed, sources };
+    if (backfilled.length) {
+        logger.debug(`已补齐用户配置缺失字段: ${backfilled.join(', ')}`);
+    }
+    return { copied, skipped, backfilled, failed, sources };
 }
 
 /**

@@ -17,6 +17,7 @@ import { PluginError } from '../../../src/shared/errors.js';
 import { PluginConfigFile } from './file.js';
 
 export { PluginConfigFile } from './file.js';
+export { backfillDefaults, missingDefaults } from './backfill.js';
 export { deployDefaults, validateConfigDeclarations } from './deploy.js';
 
 /** 配置文件名允许的字符 */

@@ -712,7 +712,7 @@ test('指令执行后立即落盘，重启后恢复场景', async (t) => {
     const id = 'persist-probe';
     const file = path.join(DATA_DIR, 'mock', `${id}.json`);
     t.after(async () => {
-        await rm(path.dirname(file), { recursive: true, force: true });
+        await rm(file, { force: true });
     });
     await rm(file, { force: true });
 
@@ -738,7 +738,7 @@ test('会话状态落盘：切换到群聊后重启仍是群聊', async (t) => {
     const id = 'persist-context';
     const file = path.join(DATA_DIR, 'mock', `${id}.json`);
     t.after(async () => {
-        await rm(path.dirname(file), { recursive: true, force: true });
+        await rm(file, { force: true });
     });
     await rm(file, { force: true });
 

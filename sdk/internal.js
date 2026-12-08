@@ -15,5 +15,11 @@ export { createRuntime, normalizeExports, mergeDeclarations } from './runtime/co
 export { RuleTable } from './runtime/rules.js';
 export { Timers } from './runtime/timers/index.js';
 export { PluginStorage, StorageFile } from './runtime/storage/index.js';
-export { PluginConfig, PluginConfigFile, deployDefaults, validateConfigDeclarations } from './runtime/config/index.js';
+export {
+    PluginConfig,
+    PluginConfigFile,
+    backfillDefaults,
+    deployDefaults,
+    validateConfigDeclarations,
+} from './runtime/config/index.js';
 export { declarationsOf, applyPlugin } from './runtime/declarations.js';

@@ -11,8 +11,11 @@ import { logger } from '../shared/logger/logger.js';
  * 框架自更新
  *
  * 拉取在主进程内完成：失败能直接回复用户，进程不必退出。
- * 代码到手后剩下的只有重启，交给脱离主进程的 `scripts/update.js`：
- * 拉起新进程、校验就绪、起不来则回滚，这些都不能由「即将被杀的进程」做。
+ * 代码到手后：
+ *
+ * - pm2 后台运行：交给脱离主进程的 `scripts/update.js` —— 由 pm2 重启、
+ *   校验就绪、起不来则回滚，这些都不能由「即将被杀的进程」做；
+ * - 前台运行（开发/调试）：不自动重启，写终态并提示手动重启（见 `finishUpdate`）。
  *
  * 插件更新是另一条路径（拉取后蓝绿重载即可，不必重启进程），见 `core/plugin/update.js`。
  */
@@ -64,13 +67,24 @@ function writeState(patch) {
 }
 
 /**
+ * 结束更新流程但不重启（前台 / 调试运行）
+ *
+ * 状态文件不能停在 `running`：那会让后续 `/update`、`/restart` 被挡住 5 分钟。
+ * 代码已经在磁盘上，旧进程继续用内存里的旧代码，等用户手动重启。
+ * @param {{ commits?: number }} [options] 本次更新了多少提交，便于事后核对
+ */
+export function finishUpdate(options = {}) {
+    writeState({ result: 'updated', commits: Number(options.commits) || 0, restart: 'manual' });
+}
+
+/**
  * 拉取框架更新
  *
  * 在主进程内拉取：失败（网络、分叉、工作区脏）直接回复用户，进程继续运行不动。
  * `--ff-only` 保证要么整体快进、要么直接拒绝，不会把工作区改成半新半旧。
  *
  * 返回 `changed: true` 时磁盘已是新代码、内存仍是旧代码：调用方应尽快让位重启，
- * 这之后不要再触发新的模块加载。
+ * 这之后不要再触发新的模块加载。前台运行可以不重启，但要写终态（`finishUpdate`）。
  *
  * `force` 为真时（`/update -f`）先探一次远端：确实有提交才把工作区改动
  * stash 备份再拉取。没拉到东西就不该挪走用户改动。

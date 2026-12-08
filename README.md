@@ -54,6 +54,8 @@ node .
 
 > 全部脚本都要带 `run`。`pnpm restart` / `pnpm stop` / `pnpm start` 这类写法会命中 pnpm 的内置命令：`restart` 在无同名脚本时会依次执行 `stop`、`restart`、`start` 三件事，`start` / `stop` 的语义也不由本仓库决定。
 
+> 前台运行（`pnpm run app` / `node .`）时，`/update` 只拉取代码并提示手动重启；自动重启只发生在 PM2 后台运行（`pnpm run start`）下，重启后进程仍由 pm2 托管，`pnpm run log` 照常显示新进程日志。
+
 ## 3. 内置指令
 
 全部指令以 `/` 开头，仅限收到该消息的账号的主人使用。`/help` 的输出直接取自各指令模块，新增指令不会漏。
@@ -67,8 +69,8 @@ node .
 | `/restart` | 重启框架 |
 | `/log` | 查看最新日志 |
 | `/log <关键字>` | 在历史日志中检索包含该关键字的行 |
-| `/update` | 拉取框架更新，有变化则重启 |
-| `/update -f` | 本地改动先备份到 stash，再强制拉取并重启 |
+| `/update` | 拉取框架更新；pm2 下自动重启，前台运行只提示手动重启 |
+| `/update -f` | 本地改动先备份到 stash，再强制拉取（是否重启同上） |
 | `/plugin` | 列出全部插件（等同 `/plugin list`） |
 | `/plugin list` | 列出全部插件 |
 | `/plugin info <name>` | 单个插件详情 |

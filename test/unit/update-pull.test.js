@@ -10,7 +10,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
-import { pullFrame } from '../../src/core/update.js';
+import { finishUpdate, isUpdating, pullFrame } from '../../src/core/update.js';
 import { TEMP_DIR } from '../../src/shared/paths.js';
 
 const STATE_FILE = path.join(TEMP_DIR, 'update-state.json');
@@ -77,5 +77,21 @@ test('强制更新：有更新但备份失败时不再拉取', async () => {
         assert.equal(result.ok, false);
         assert.match(result.summary, /更新失败：另一个 git 进程正在操作该仓库/);
         assert.equal(result.stashed, undefined, '备份都没成，不能声称有备份');
+    });
+});
+
+test('前台不重启：写终态而不是把状态停在 running', async () => {
+    await withCleanState(async () => {
+        // 先模拟拉取占位，确认它确实会挡住后续触发
+        writeFileSync(STATE_FILE, JSON.stringify({ at: new Date().toISOString(), result: 'running' }));
+        assert.equal(isUpdating(), true, '前置条件：running 视为进行中');
+
+        finishUpdate({ commits: 2 });
+
+        const state = JSON.parse(readFileSync(STATE_FILE, 'utf8'));
+        assert.equal(state.result, 'updated');
+        assert.equal(state.commits, 2);
+        assert.equal(state.restart, 'manual');
+        assert.equal(isUpdating(), false, '终态必须放行下一次更新');
     });
 });

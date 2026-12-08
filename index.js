@@ -43,10 +43,13 @@ for (const signal of ['SIGINT', 'SIGTERM']) {
 }
 
 // pm2 的优雅停机：启动时带 `--shutdown-with-message`（或 `shutdown_with_message: true`）
-// 就不发信号，而是投一条 `{ topic: 'shutdown' }` 消息。子进程先断连接再退出，
+// 就不发信号，而是投一条 shutdown 消息。子进程先断连接再退出，
 // 新进程接手时不会再撞上「旧进程还占着 OneBot 连接」的窗口。
+// pm2 7 的 fork 模式发的是字符串 `'shutdown'`（不经过 ProcessContainer 包装），
+// 旧版/集群模式发的是 `{ topic: 'shutdown' }`：两种形态都要认，
+// 否则只能等 `kill_timeout` 到期被 SIGKILL —— 跳过清理，重启也多等 10 秒。
 process.on('message', (msg) => {
-    if (msg?.topic === 'shutdown') void exit('收到 pm2 停机指令，正在退出…');
+    if (msg === 'shutdown' || msg?.topic === 'shutdown') void exit('收到 pm2 停机指令，正在退出…');
 });
 
 // 启动：先装框架与适配器，最后加载插件；失败即非 0 退出

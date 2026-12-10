@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -9,8 +10,13 @@ import { fileURLToPath } from 'node:url';
  * `data/` 存储与日志、`temp/` 中转与媒体缓存、`plugins/` 插件包。
  */
 
-/** 项目根目录（本文件位于 `src/shared/paths.js`，向上两级） */
-export const ROOT = path.resolve(fileURLToPath(new URL('../../', import.meta.url)));
+/**
+ * 项目根目录（本文件位于 `src/shared/paths.js`，向上两级）
+ *
+ * 用 `realpathSync.native`：`d:` 与 `D:` 会生成两个不同 URL，
+ * 同一文件被加载成两份模块，各持一份模块级状态。
+ */
+export const ROOT = fs.realpathSync.native(path.resolve(fileURLToPath(new URL('../../', import.meta.url))));
 
 /** 默认配置层 */
 export const DEFAULTS_DIR = path.join(ROOT, 'resources', 'config');

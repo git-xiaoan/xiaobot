@@ -1,4 +1,5 @@
 import { Worker } from 'node:worker_threads';
+import fs from 'node:fs';
 import { messageOf } from '../../shared/util.js';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
@@ -7,7 +8,8 @@ import { PluginError } from '../../shared/errors.js';
 import { logger } from '../../shared/logger/logger.js';
 import { extractText } from '../../shared/message/message.js';
 
-const RUNTIME = fileURLToPath(new URL('./runtime.js', import.meta.url));
+/** worker 入口用真实路径：与主进程模块 URL 保持一致，否则同一文件会被加载两份 */
+const RUNTIME = fs.realpathSync.native(fileURLToPath(new URL('./runtime.js', import.meta.url)));
 
 /** 允许转发的日志级别，防止 worker 伪造出 log4js 不认识的名字 */
 const LOG_LEVELS = new Set(['trace', 'debug', 'info', 'warn', 'error', 'fatal']);
@@ -132,7 +134,7 @@ export class PluginHost {
      */
     #resources() {
         return {
-            entry: this.manifest.entry,
+            entry: fs.realpathSync.native(this.manifest.entry),
             pluginId: this.pluginId,
             pluginDir: this.manifest.dir,
             configDir: this.configDir,

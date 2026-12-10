@@ -1,4 +1,5 @@
 import { formatPluginReport, pullPlugins } from '../../core/plugin/update.js';
+import { installDeps } from '../../shared/deps.js';
 import { logger } from '../../shared/logger/logger.js';
 import { messageOf, splitForceFlag } from '../../shared/util.js';
 import { background, createLock } from '../job.js';
@@ -157,6 +158,15 @@ export async function updatePlugins(session, plugins, target, pullFn = pullPlugi
             const changed = result.updated.filter((entry) => entry.changed);
             const reloaded = [];
             for (const item of changed) {
+                // 新版本可能增删依赖：装不上就不重载，保留旧实例继续跑
+                const dir = dirOf(plugins, item.id);
+                if (dir) {
+                    const deps = await installDeps(dir);
+                    if (!deps.ok) {
+                        logger.error(`插件 ${item.id} 依赖安装失败: ${deps.detail || deps.reason}`);
+                        continue;
+                    }
+                }
                 try {
                     await plugins.reload(item.id);
                     logger.info(`插件 ${item.id} 已重载（代次 ${plugins.get(item.id)?.generation}）`);

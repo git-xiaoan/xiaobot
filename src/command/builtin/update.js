@@ -1,5 +1,7 @@
 import { finishUpdate, isUpdating, notifyOf, pullFrame, startUpdater } from '../../core/update.js';
+import { installDeps } from '../../shared/deps.js';
 import { logger } from '../../shared/logger/logger.js';
+import { ROOT } from '../../shared/paths.js';
 import { splitForceFlag } from '../../shared/util.js';
 import { background, createLock } from '../job.js';
 
@@ -78,7 +80,14 @@ export async function updateFrame(session, deps = {}) {
             // 旧代码继续在内存里跑。必须写终态，否则状态停在 running
             // 会把后续 /update、/restart 挡住 5 分钟。
             if (process.env.pm_id === undefined) {
+                // 新版本可能增删依赖：不装的话用户手动重启会起不来
+                const installed = await installDeps(ROOT);
                 finish({ commits: result.commits });
+                if (!installed.ok) {
+                    logger.error(`依赖安装失败: ${installed.detail || installed.reason}`);
+                    await session.reply(`依赖安装失败（${installed.detail || installed.reason}），请手动处理后重启`);
+                    return;
+                }
                 logger.info('代码已更新，请手动重启');
                 await session.reply('代码已更新，请手动重启');
                 return;

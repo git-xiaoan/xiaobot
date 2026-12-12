@@ -11,7 +11,8 @@
  * 且拉起新进程的人不能是即将被杀掉的那个进程。
  *
  * 健康判定看 `temp/ready` 标记而非进程存活（配置读失败时进程活着但 ready 不写）。
- * 只用 node 基础模块，日志追加到 `data/logs/update.log`。
+ * 依赖安装也在本脚本内：装失败就回滚到 `--prev`，不会把服务留在缺包的版本上。
+ * 日志追加到 `data/logs/update.log`。
  *
  * 参数：`--prev` 回滚目标、`--mode pm2|proc`、`--target` pm_id 或旧 PID、
  * `--commits` 本次更新了多少提交（只用于播报文案）、`--health-timeout` 就绪超时、`--root` 项目根。
@@ -21,6 +22,7 @@ import { execFile, spawn } from 'node:child_process';
 import { appendFileSync, closeSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { installDeps } from '../src/shared/deps.js';
 
 /** 默认项目根：本脚本位于 `<root>/scripts/` */
 const DEFAULT_ROOT = path.resolve(fileURLToPath(new URL('../', import.meta.url)));
@@ -258,6 +260,22 @@ async function main() {
     // proc 模式下就是传进来的旧 PID；pm2 模式拿不到 PID，改用旧就绪标记里的那个。
     // 少了这一步，旧进程在重启窗口里自己起来写的 ready 会被误判成「新版本已就绪」。
     const stalePid = mode === 'proc' && Number(target) ? Number(target) : currentReadyPid();
+
+    // 新版本可能增删依赖：先装，装不上就回滚，别把服务留在起不来的版本上
+    if (prev) {
+        log('正在安装依赖…');
+        const deps = await installDeps(ROOT);
+        if (!deps.ok) {
+            log(`依赖安装失败：${deps.detail || deps.reason}`);
+            const reset = await resetTo(prev);
+            clearBoot();
+            state.result = reset ? 'rolled-back-deps' : 'rollback-failed';
+            saveState(state);
+            log(reset ? `依赖安装失败，已回滚到 ${prev.slice(0, 7)}` : '依赖安装失败且回滚失败，需人工介入');
+            return;
+        }
+    }
+
     const since = Date.now();
     writeBoot({ commits });
     const started = await restart(mode, target);

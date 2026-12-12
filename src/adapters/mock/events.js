@@ -44,6 +44,9 @@ export function buildMessageEvent(self, input) {
         event.channel_id = String(input.channel_id);
     }
     if (input.sender?.nickname) event['mock.nickname'] = input.sender.nickname;
+    // 群角色：与 onebot11 同一位置（qq.role）。插件按它判管理员/群主，
+    // 缺了会让所有消息都退化成普通成员，权限相关用例就测不出东西
+    if (input.sender?.role) event['mock.role'] = input.sender.role;
     return event;
 }
 

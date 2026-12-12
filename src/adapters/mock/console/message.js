@@ -60,6 +60,11 @@ export function emitSegments(host, segments) {
     const context = host.getContext();
     const senderId = host.getSender();
     const sender = { user_id: senderId, nickname: nicknameOf(host, context, senderId) };
+    // 群里的角色一并带上：插件靠它判管理员/群主（私聊没有角色概念）
+    if (context.groupId) {
+        const member = host.world.getMember(context.groupId, senderId);
+        if (member?.role) sender.role = member.role;
+    }
 
     const messageId = host.world.recordMessage({
         detail_type: context.detailType,

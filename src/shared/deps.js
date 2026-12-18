@@ -1,6 +1,7 @@
 import { exec } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
+import { logger } from './logger/logger.js';
 
 /** 安装超时（毫秒）：网络慢时不至于挂死 */
 const INSTALL_TIMEOUT_MS = 300_000;
@@ -44,7 +45,7 @@ export function hasRuntimeDeps(dir) {
  *
  * @param {string} dir 仓库/插件根目录
  * @param {{ timeoutMs?: number, registry?: string }} [options]
- * @returns {Promise<{ ok: boolean, skipped?: boolean, reason?: string, detail?: string }>}
+ * @returns {Promise<{ ok: boolean, skipped?: boolean, timeout?: boolean, reason?: string, detail?: string }>}
  */
 export function installDeps(dir, options = {}) {
     if (!hasRuntimeDeps(dir)) return Promise.resolve({ ok: true, skipped: true });
@@ -64,12 +65,44 @@ export function installDeps(dir, options = {}) {
                     resolve({ ok: true });
                     return;
                 }
+                // 超时时 stderr 为空，只能靠 killed 判断；单列原因便于上层记日志
+                if (error.killed) {
+                    const seconds = Math.round((options.timeoutMs ?? INSTALL_TIMEOUT_MS) / 1000);
+                    resolve({ ok: false, timeout: true, reason: '依赖安装超时', detail: `${seconds}s 内未完成` });
+                    return;
+                }
                 // 命令根本没跑起来时 stderr 是空的，只有 message 里有原因
                 const text = String(stderr || stdout || error.message || '').trim();
                 resolve({ ok: false, reason: '依赖安装失败', detail: firstLine(text) });
             }
         );
     });
+}
+
+/**
+ * 为新增插件安装运行时依赖
+ *
+ * 有 `dependencies` / `optionalDependencies` 的插件跑 `pnpm install`；
+ * 没有依赖时 `installDeps` 直接跳过。安装失败只记日志，不影响插件注册与启动：
+ * 缺包由插件加载时报错，框架只负责管理插件线程。
+ *
+ * @param {any[]} manifests 新增插件清单
+ * @param {(dir: string) => Promise<{ ok: boolean, skipped?: boolean, timeout?: boolean, reason?: string, detail?: string }>} [install] 可注入，供测试
+ * @returns {Promise<void>}
+ */
+export async function installNewDeps(manifests, install = installDeps) {
+    for (const manifest of manifests) {
+        const result = await install(manifest.dir);
+        if (result.ok) {
+            if (!result.skipped) logger.info(`插件 ${manifest.id} 依赖安装完成`);
+            continue;
+        }
+        if (result.timeout) {
+            logger.error(`插件 ${manifest.id} 依赖安装超时: ${result.detail}`);
+        } else {
+            logger.error(`插件 ${manifest.id} 依赖安装失败: ${result.detail || result.reason}`);
+        }
+    }
 }
 
 /**

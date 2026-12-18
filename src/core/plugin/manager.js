@@ -4,6 +4,8 @@ import path from 'node:path';
 import { CONFIG_DIR } from '../../shared/paths.js';
 import { PluginError } from '../../shared/errors.js';
 import { discoverPlugins, readManifest, resolveDependencies } from './manifest.js';
+import { installNewDeps } from '../../shared/deps.js';
+import { PluginWatcher } from './watcher.js';
 import { PluginHost } from './host.js';
 import { PluginInstance, PluginState } from './instance.js';
 import { PluginPolicy } from './policy.js';
@@ -37,6 +39,14 @@ export class PluginManager {
     #disposed = false;
     /** @type {typeof DEFAULT_RETRY} */
     #retryOptions = DEFAULT_RETRY;
+    /** @type {PluginWatcher | null} */
+    #watcher = null;
+    /** 自动重扫是否进行中：期间拒绝手动操作，避免两边同时改同一份实例表 */
+    #rescanning = false;
+    /** 手动操作计数：指令进行中到来的重扫推迟到指令结束后 */
+    #manualOps = 0;
+    /** 被推迟的自动重扫 */
+    #rescanPending = false;
 
     constructor(options) {
         this.dirs = options.dirs ?? [];
@@ -59,6 +69,24 @@ export class PluginManager {
     }
 
     // ── 管理策略 ──────────────────────────────────────
+
+    /** 重扫进行中拒绝手动操作：自动重扫会改同一份实例表，交错会覆盖状态 */
+    #assertIdle() {
+        if (this.#rescanning) throw new PluginError('插件目录变动重扫进行中，请稍后再试');
+    }
+
+    /** 手动操作开始：期间到来的重扫会推迟 */
+    #beginManual() {
+        this.#manualOps += 1;
+    }
+
+    /** 手动操作结束：若期间有被推迟的重扫，现在补上 */
+    #endManual() {
+        this.#manualOps -= 1;
+        if (this.#manualOps > 0 || !this.#rescanPending) return;
+        this.#rescanPending = false;
+        void this.#rescan();
+    }
 
     /** 某插件是否允许启动（未配置即启用） */
     enabledOf(id) {
@@ -174,22 +202,29 @@ export class PluginManager {
         this.#scanned = true;
 
         const manifests = await discoverPlugins(this.dirs);
+        const knownIds = new Set(this.#instances.keys());
 
         for (const manifest of manifests) {
             const existing = this.#instances.get(manifest.id);
-            if (existing) {
-                // 只刷新清单信息，保留运行中的实例与代次；依赖声明来自代码，需保留
-                this.#preserveDeclarations(existing.manifest, manifest);
-                existing.manifest = manifest;
-                // 宿主持有的是构造时那份清单，这里同步
-                existing.host?.refresh(manifest);
-                continue;
-            }
-            const instance = new PluginInstance({
-                manifest,
-                generation: 0,
-            });
-            this.#instances.set(manifest.id, instance);
+            if (!existing) continue;
+            // 只刷新清单信息，保留运行中的实例与代次；依赖声明来自代码，需保留
+            this.#preserveDeclarations(existing.manifest, manifest);
+            existing.manifest = manifest;
+            // 宿主持有的是构造时那份清单，这里同步
+            existing.host?.refresh(manifest);
+        }
+
+        // 新增插件先跑一遍依赖安装；失败只记日志，照样注册，缺包由插件加载时报错
+        const newPlugins = manifests.filter((manifest) => !knownIds.has(manifest.id));
+        await installNewDeps(newPlugins);
+        for (const manifest of newPlugins) {
+            this.#instances.set(
+                manifest.id,
+                new PluginInstance({
+                    manifest,
+                    generation: 0,
+                })
+            );
         }
 
         // 依赖声明写在插件代码里，必须先加载模块才能知道 provides / inject
@@ -299,6 +334,10 @@ export class PluginManager {
 
         // 已在运行的插件不参与本轮判定，避免重新扫描时无故下线
         if (instance.state === PluginState.ACTIVE || instance.state === PluginState.PAUSED) return null;
+        // 已停用（配置关闭或手动 disable）的插件不因重新扫描被拉起
+        if (instance.state === PluginState.DISABLED) return null;
+        // 失败实例由退避重试接管，重新扫描不重复拉起，也不会重置退避计数
+        if (instance.state === PluginState.FAILED) return null;
 
         if (!this.enabledOf(id)) {
             instance.state = PluginState.DISABLED;
@@ -315,7 +354,7 @@ export class PluginManager {
         }
 
         try {
-            const started = await this.enable(id);
+            const started = await this.#enableInstance(id);
             logger.info(`${id} 已初始化完毕`);
             return started;
         } catch (error) {
@@ -423,7 +462,7 @@ export class PluginManager {
 
         try {
             if (!instance.host) await this.#preloadOne(instance);
-            await this.enable(id);
+            await this.#enableInstance(id);
             instance.retries = 0;
             instance.error = null;
             logger.info(`插件 ${id} 已恢复`);
@@ -447,10 +486,20 @@ export class PluginManager {
      * @param {string} id
      */
     async enable(id) {
+        this.#assertIdle();
+        this.#beginManual();
+        try {
+            return await this.#enableInstance(id);
+        } finally {
+            this.#endManual();
+        }
+    }
+
+    async #enableInstance(id) {
         const current = this.#instances.get(id);
         if (!current) throw new PluginError(`未知的插件: ${id}`);
         if (current.state === PluginState.ACTIVE) return current;
-        if (current.state === PluginState.PAUSED) return this.resume(id);
+        if (current.state === PluginState.PAUSED) return this.#resumeInstance(id);
 
         const target = current.host
             ? current
@@ -527,6 +576,16 @@ export class PluginManager {
 
     /** 停用插件：关闸 → `onStop` → 释放线程 */
     async disable(id) {
+        this.#assertIdle();
+        this.#beginManual();
+        try {
+            return await this.#disableInstance(id);
+        } finally {
+            this.#endManual();
+        }
+    }
+
+    async #disableInstance(id) {
         const instance = this.#instances.get(id);
         if (!instance) throw new PluginError(`未知的插件: ${id}`);
 
@@ -549,13 +608,19 @@ export class PluginManager {
      * @param {string} id
      */
     pause(id) {
-        const instance = this.#instances.get(id);
-        if (!instance) throw new PluginError(`未知的插件: ${id}`);
-        if (instance.state !== PluginState.ACTIVE) return instance;
+        this.#assertIdle();
+        this.#beginManual();
+        try {
+            const instance = this.#instances.get(id);
+            if (!instance) throw new PluginError(`未知的插件: ${id}`);
+            if (instance.state !== PluginState.ACTIVE) return instance;
 
-        instance.host?.pause();
-        instance.state = PluginState.PAUSED;
-        return instance;
+            instance.host?.pause();
+            instance.state = PluginState.PAUSED;
+            return instance;
+        } finally {
+            this.#endManual();
+        }
     }
 
     /**
@@ -565,6 +630,16 @@ export class PluginManager {
      * 开闸失败（线程不可用或超时）时仍标记为 active，但不会有事件进来。
      */
     async resume(id) {
+        this.#assertIdle();
+        this.#beginManual();
+        try {
+            return await this.#resumeInstance(id);
+        } finally {
+            this.#endManual();
+        }
+    }
+
+    async #resumeInstance(id) {
         const instance = this.#instances.get(id);
         if (!instance) throw new PluginError(`未知的插件: ${id}`);
         if (instance.state !== PluginState.PAUSED) return instance;
@@ -579,6 +654,16 @@ export class PluginManager {
      * @param {string} id
      */
     async reload(id) {
+        this.#assertIdle();
+        this.#beginManual();
+        try {
+            return await this.#reloadInstance(id);
+        } finally {
+            this.#endManual();
+        }
+    }
+
+    async #reloadInstance(id) {
         const instance = this.#instances.get(id);
         if (!instance) throw new PluginError(`未知的插件: ${id}`);
 
@@ -612,10 +697,51 @@ export class PluginManager {
         return next;
     }
 
+    /**
+     * 监听插件目录变动，触发重新扫描
+     *
+     * 只把「顶层插件目录增删」与「其下 package.json 变动」当作变化，
+     * 插件内部文件（src/、node_modules/、temp/ 等）的写入忽略。
+     * 重扫只做比对：新增的装依赖并注册启动，消失的卸载，运行中的实例不动。
+     * 节流与合并由 `PluginWatcher` 负责。
+     *
+     * @param {{ intervalMs?: number, debounceMs?: number }} [options] 透传给 `PluginWatcher`
+     */
+    watch(options = {}) {
+        if (this.#watcher) return this;
+        this.#watcher = new PluginWatcher({
+            ...options,
+            dirs: this.dirs,
+            onRescan: () => this.#rescan(),
+        }).start();
+        return this;
+    }
+
+    async #rescan() {
+        if (this.#disposed || this.#rescanning) return;
+        // 手动指令优先：指令进行中时推迟到指令结束后再扫
+        if (this.#manualOps > 0) {
+            this.#rescanPending = true;
+            return;
+        }
+        this.#rescanning = true;
+        try {
+            await this.discover();
+            if (this.#disposed) return;
+            await this.startEnabled();
+        } catch (error) {
+            logger.warn(`插件目录变动后重新扫描失败: ${messageOf(error)}`);
+        } finally {
+            this.#rescanning = false;
+        }
+    }
+
     /** 优雅关闭：逆序停止全部插件 */
     async shutdown() {
         if (this.#disposed) return;
         this.#disposed = true;
+        this.#watcher?.stop();
+        this.#watcher = null;
 
         // 不能只关 ACTIVE/STARTED：预加载阶段就已创建宿主（worker 线程是真资源）
         const instances = [...this.#instances.values()].reverse();
@@ -626,7 +752,7 @@ export class PluginManager {
                 instance.state === PluginState.STARTED ||
                 instance.state === PluginState.PAUSED;
             try {
-                if (running) await this.disable(instance.id);
+                if (running) await this.#disableInstance(instance.id);
                 else if (instance.host) await this.#safeDispose(instance);
             } catch (error) {
                 logger.warn(`关闭插件 ${instance.id} 失败: ${messageOf(error)}`);

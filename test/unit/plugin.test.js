@@ -26,6 +26,11 @@ const IDS = [
     't-timerfile',
     't-dup-a',
     't-dup-b',
+    't-rescan-a',
+    't-rescan-b',
+    't-slow',
+    't-slowstart',
+    't-late',
 ];
 
 test.before(async () => {
@@ -923,6 +928,194 @@ export default class Dup extends Plugin {
     assert.match(later.error, /已由 t-dup-a 提供/);
     assert.equal(later.exhausted, true, '服务名冲突不重试');
     assert.equal(manager.get('t-dup-a').state, 'active', '先注册的不受影响');
+});
+
+test('重新扫描发现新增插件并自动启动，已有插件不重启', async (t) => {
+    const dir = await makePluginTempDir('plugin-rescan-');
+    tempDirs.push(dir);
+    const writePlugin = async (name) => {
+        const pluginDir = path.join(dir, name);
+        await mkdir(path.join(pluginDir, 'src'), { recursive: true });
+        await writeFile(
+            path.join(pluginDir, 'package.json'),
+            JSON.stringify({ name, version: '1.0.0', type: 'module', main: 'src/index.js' })
+        );
+        await writeFile(
+            path.join(pluginDir, 'src/index.js'),
+            `\nimport { Plugin } from 'xiaobot/sdk';\nexport default class P extends Plugin {\n    constructor() { super({ title: '${name}' }); }\n}\n`
+        );
+    };
+    await writePlugin('t-rescan-a');
+
+    const manager = new PluginManager({
+        dirs: [dir],
+        logger: null,
+        eventBus: new EventBus(),
+        dispatcher: { call: async () => ({ status: 'ok' }) },
+        accounts: new AccountManager(),
+        retry: { attempts: 0 },
+    });
+    t.after(async () => {
+        await manager.shutdown();
+        await rm(dir, { recursive: true, force: true });
+    });
+
+    await manager.discover();
+    await manager.startEnabled();
+    assert.equal(manager.get('t-rescan-a').state, 'active');
+    const hostBefore = manager.get('t-rescan-a').host;
+
+    // 运行中新增插件目录 → 重扫后自动启动，老的实例不被重建
+    await writePlugin('t-rescan-b');
+    await manager.discover();
+    await manager.startEnabled();
+
+    assert.equal(manager.get('t-rescan-a').host, hostBefore, '运行中的插件不应被重启');
+    assert.equal(manager.get('t-rescan-b').state, 'active', '新增插件应自动启动');
+});
+
+test('重新扫描不会拉起已手动停用的插件', async (t) => {
+    const { dir, manager } = await makeManager();
+    t.after(async () => {
+        await manager.shutdown();
+        await rm(dir, { recursive: true, force: true });
+    });
+
+    await manager.discover();
+    await manager.startEnabled();
+    assert.equal(manager.get('t-fixture').state, 'active');
+
+    await manager.disable('t-fixture');
+    assert.equal(manager.get('t-fixture').state, 'disabled');
+
+    await manager.discover();
+    await manager.startEnabled();
+    assert.equal(manager.get('t-fixture').state, 'disabled', '手动停用的插件不应被重新扫描拉起');
+});
+
+test('目录移除后插件从实例表消失，重新添加后状态为全新', async (t) => {
+    const { dir, manager } = await makeManager();
+    t.after(async () => {
+        await manager.shutdown();
+        await rm(dir, { recursive: true, force: true });
+    });
+
+    await manager.discover();
+    await manager.startEnabled();
+    await manager.disable('t-fixture');
+    assert.equal(manager.get('t-fixture').state, 'disabled');
+
+    // 删除目录 → 实例被移除
+    await rm(path.join(dir, 't-fixture'), { recursive: true, force: true });
+    await manager.discover();
+    assert.equal(manager.get('t-fixture'), null, '目录删除后实例应被移除');
+
+    // 重新添加 → 新实例（不被旧的 disabled 状态残留）
+    await mkdir(path.join(dir, 't-fixture', 'src'), { recursive: true });
+    await writeFile(
+        path.join(dir, 't-fixture', 'package.json'),
+        JSON.stringify({ name: 't-fixture', version: '1.0.0', type: 'module', main: 'src/index.js' })
+    );
+    await writeFile(path.join(dir, 't-fixture', 'src/index.js'), PLUGIN_SOURCE);
+    await manager.discover();
+    await manager.startEnabled();
+    assert.equal(manager.get('t-fixture').state, 'active', '重新添加的插件应正常启动');
+});
+
+test('重扫进行中手动操作被拒绝，结束后恢复可用', async (t) => {
+    const { dir, manager } = await makeManager();
+    t.after(async () => {
+        await manager.shutdown();
+        await rm(dir, { recursive: true, force: true });
+        await removePluginStorage('t-slow');
+        await removePluginData('t-slow');
+    });
+
+    await manager.discover();
+    await manager.startEnabled();
+    manager.watch({ intervalMs: 5000, debounceMs: 20 });
+
+    // 新增一个 onStart 很慢的插件，让重扫的 startEnabled 卡在它身上
+    const slowDir = path.join(dir, 't-slow');
+    await mkdir(path.join(slowDir, 'src'), { recursive: true });
+    await writeFile(
+        path.join(slowDir, 'package.json'),
+        JSON.stringify({ name: 't-slow', version: '1.0.0', type: 'module', main: 'src/index.js' })
+    );
+    await writeFile(
+        path.join(slowDir, 'src/index.js'),
+        `import { Plugin } from 'xiaobot/sdk';\nexport default class Slow extends Plugin {\n    constructor() { super({ title: 'slow' }); }\n    async onStart() { await new Promise((r) => setTimeout(r, 600)); }\n}\n`
+    );
+
+    await waitFor(() => manager.get('t-slow')?.state === 'started', {
+        timeout: 3000,
+        message: '重扫应进入慢插件的启动阶段',
+    });
+
+    // 重扫在途：手动操作应被拒绝
+    await assert.rejects(() => manager.disable('t-fixture'), /重扫进行中/);
+    await assert.rejects(() => manager.enable('t-fixture'), /重扫进行中/);
+    await assert.rejects(() => manager.reload('t-fixture'), /重扫进行中/);
+    assert.throws(() => manager.pause('t-fixture'), /重扫进行中/);
+    await assert.rejects(() => manager.resume('t-fixture'), /重扫进行中/);
+
+    // 等重扫完成（慢插件启动完）后，手动操作恢复可用
+    await waitFor(() => manager.get('t-slow')?.state === 'active', { timeout: 3000, message: '慢插件应启动完成' });
+    await manager.disable('t-fixture');
+    assert.equal(manager.get('t-fixture').state, 'disabled');
+});
+
+test('手动操作进行中到来的重扫推迟到操作结束后', async (t) => {
+    const { dir, manager } = await makeManager();
+    t.after(async () => {
+        await manager.shutdown();
+        await rm(dir, { recursive: true, force: true });
+        await removePluginStorage('t-slowstart', 't-late');
+        await removePluginData('t-slowstart', 't-late');
+    });
+
+    await manager.discover();
+    await manager.startEnabled();
+
+    // 一个 onStart 慢的插件，让手动 enable 这段时间持续占着「手动操作中」
+    const writePlugin = async (name, source) => {
+        const pluginDir = path.join(dir, name);
+        await mkdir(path.join(pluginDir, 'src'), { recursive: true });
+        await writeFile(
+            path.join(pluginDir, 'package.json'),
+            JSON.stringify({ name, version: '1.0.0', type: 'module', main: 'src/index.js' })
+        );
+        await writeFile(path.join(pluginDir, 'src/index.js'), source);
+    };
+    await writePlugin(
+        't-slowstart',
+        `import { Plugin } from 'xiaobot/sdk';\nexport default class Slow extends Plugin {\n    constructor() { super({ title: 'slow' }); }\n    async onStart() { await new Promise((r) => setTimeout(r, 500)); }\n}\n`
+    );
+    await manager.discover();
+
+    manager.watch({ intervalMs: 5000, debounceMs: 20 });
+
+    // 手动 enable 发起（不 await），进行中时目录新增了一个插件
+    const enabling = manager.enable('t-slowstart');
+    await waitFor(() => manager.get('t-slowstart')?.state === 'started', {
+        timeout: 3000,
+        message: '手动 enable 应进入启动阶段',
+    });
+    await writePlugin(
+        't-late',
+        `import { Plugin } from 'xiaobot/sdk';\nexport default class Late extends Plugin {\n    constructor() { super({ title: 'late' }); }\n}\n`
+    );
+
+    // 重扫被推迟：手动操作未结束前不发现新插件
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    assert.equal(manager.get('t-late'), null, '手动操作进行中不应触发重扫');
+
+    await enabling;
+    // 手动操作结束后被推迟的重扫随即执行
+    await waitFor(() => manager.get('t-late')?.state === 'active', {
+        timeout: 3000,
+        message: '手动操作结束后应补扫并启动新插件',
+    });
 });
 
 test.after(async () => {

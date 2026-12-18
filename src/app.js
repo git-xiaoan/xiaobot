@@ -159,6 +159,7 @@ export class App {
         // ── 阶段三：插件 ────────────────────────────────────
         await this.plugins.discover(); // import 插件模块，算出依赖图
         await this.plugins.startEnabled(); // setup + onStart
+        this.plugins.watch(); // 目录变动时自动重扫（30 秒最多一次）
 
         const online = this.accounts.list().filter((account) => account.online).length;
         this.logger.debug(`全部就绪：${online}/${this.accounts.list().length} 个账号在线`);

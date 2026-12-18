@@ -4,6 +4,10 @@
 
 规则不订阅总线：装配时把每条规则报给全局触发表，命中后由宿主下发给插件线程执行，并等它回传「要不要继续传递」。
 
+## 发现
+
+启动时扫一遍 `plugins/`，此后监听该目录内「顶层插件目录增删」与「插件目录下 `package.json` 变动」，30 秒内最多重扫一次（窗口内的变动合并）。重扫只做比对：新出现的插件先检查 `package.json` 的 `dependencies`，有依赖即自动跑 `pnpm install`（超时/失败只记日志，不影响注册与启动），随后注册启动；磁盘上已删除的插件被卸载；运行中的插件不受影响。
+
 ## 生命周期
 
 `resolved → loaded → started → active`；`active ⇄ paused`；停用进入 `draining → disabled`，重载后旧代次进入 `unloaded`。任意阶段失败进入 `failed`，按 `attempts=3`、指数退避（1s 起，上限 30s）重试，用尽后停住不再自动重启。

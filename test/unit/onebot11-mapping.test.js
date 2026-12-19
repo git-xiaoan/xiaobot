@@ -50,6 +50,31 @@ test('segmentsFromV11 映射标准段', () => {
     assert.equal(mapped[8].data['qq.mface'], true);
 });
 
+test('segmentsFromV11 保留文件段的 file_id、名称与体积', () => {
+    const mapped = segmentsFromV11([
+        {
+            type: 'file',
+            data: {
+                file: '/napcat/data/x/uigf.json',
+                file_id: 'a1b2c3',
+                file_name: 'uigf.json',
+                file_size: 752289,
+                busid: 102,
+            },
+        },
+    ]);
+
+    assert.deepEqual(mapped[0], {
+        type: 'file',
+        data: {
+            file_id: 'a1b2c3',
+            name: 'uigf.json',
+            'qq.file_size': '752289',
+            busid: '102',
+        },
+    });
+});
+
 test('segmentsFromV11 字符串输入同样完成类型映射', () => {
     const mapped = segmentsFromV11('[CQ:at,qq=10001] 你好');
     assert.deepEqual(mapped[0], { type: 'mention', data: { user_id: '10001' } });

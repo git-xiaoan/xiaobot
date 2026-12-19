@@ -9,7 +9,7 @@ import { decodeInline, localPathOf } from '../../src/shared/media/download.js';
 import { sniffExt } from '../../src/shared/media/sniff.js';
 import { Adapter } from '../../src/core/adapter/adapter.js';
 import { toLogText, relativePathOf } from '../../src/shared/message/message.js';
-import { ROOT } from '../../src/shared/paths.js';
+import { CACHE_DIR, ROOT } from '../../src/shared/paths.js';
 import { logger } from '../../src/shared/logger/logger.js';
 
 test.before(() => logger.use({ write: () => {} }));
@@ -304,6 +304,25 @@ test('基类 downloadMedia 处理内嵌与 data URL', async () => {
 test('基类 downloadMedia 对平台编号返回 null', async () => {
     const { adapter } = makeAdapter();
     assert.equal(await adapter.downloadMedia({ type: 'image', data: { file_id: 'AgACAgIAAToken' } }), null);
+});
+
+test('基类 downloadMedia 读取本地路径的媒体并拷入缓存', async () => {
+    const { adapter, emitted } = makeAdapter();
+    const source = await makeTempDir('local-media-');
+    const local = path.join(source, 'uigf.json');
+    writeFileSync(local, '{"info":{}}');
+
+    const event = { type: 'message', message: [{ type: 'file', data: { file_id: local } }] };
+    await adapter.emit(event);
+
+    const data = emitted[0].message[0].data;
+    assert.ok(data.file_path, '应拷入缓存并回填 file_path');
+    assert.ok(
+        path.resolve(data.file_path).startsWith(path.resolve(CACHE_DIR) + path.sep),
+        `应落在缓存目录内：${data.file_path}`
+    );
+    assert.notEqual(data.file_path, local, '应使用缓存副本而不是原始路径');
+    assert.equal(readFileSync(data.file_path, 'utf8'), '{"info":{}}');
 });
 
 test('adapter.emit 落盘后再上抛，插件拿到 file_path', async () => {

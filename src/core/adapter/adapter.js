@@ -1,10 +1,11 @@
+import { readFileSync, statSync } from 'node:fs';
 import { AdapterError } from '../../shared/errors.js';
 import { RetCode } from '../../shared/retcode.js';
 import { AccountStatus } from '../account/status.js';
 import { AdapterCapabilities } from './capabilities.js';
 import { Transport } from './transport.js';
 import { MediaCache } from '../../shared/media/cache.js';
-import { decodeInline, downloadUrl } from '../../shared/media/download.js';
+import { decodeInline, downloadUrl, localPathOf } from '../../shared/media/download.js';
 import { logger } from '../../shared/logger/logger.js';
 import { CACHE_DIR } from '../../shared/paths.js';
 
@@ -72,9 +73,10 @@ export class Adapter {
      * 调平台接口换取，否则返回 null。
      *
      * @param {any} segment 消息段
+     * @param {any} [event] 所属事件（子类可据此取 group_id / user_id）
      * @returns {Promise<Buffer | null>}
      */
-    async downloadMedia(segment) {
+    async downloadMedia(segment, event) {
         const data = segment?.data ?? {};
         const id = data.file_id;
         if (typeof id !== 'string' || !id) return null;
@@ -89,6 +91,23 @@ export class Adapter {
             });
             if (result?.mime && !data.file_mime) data.file_mime = result.mime;
             return result?.buffer ?? null;
+        }
+
+        // 已经是本地路径（同机部署或共享挂载）：读字节后由缓存层拷入 temp/cache
+        const local = localPathOf(id);
+        if (local) {
+            try {
+                const maxBytes = (this.mediaConfig.maxFileMb ?? 64) * 1024 * 1024;
+                const { size } = statSync(local);
+                if (maxBytes && size > maxBytes) {
+                    logger.debug(`${this.id} 本地媒体超过单文件上限 ${local}: ${size} 字节`);
+                    return null;
+                }
+                return readFileSync(local);
+            } catch (error) {
+                logger.debug(`${this.id} 读取本地媒体失败 ${local}: ${error.message}`);
+                return null;
+            }
         }
 
         logger.debug(`${this.id} 无法解析媒体来源（${segment.type}）: ${String(id).slice(0, 48)}`);
@@ -108,7 +127,7 @@ export class Adapter {
         const cache = this.mediaCache;
         if (cache) {
             try {
-                await cache.attach(event, (segment) => this.downloadMedia(segment));
+                await cache.attach(event, (segment) => this.downloadMedia(segment, event));
             } catch (error) {
                 // 缓存失败不能挡住事件：插件至少还能拿到原始标识
                 logger.warn(`${this.id} 媒体缓存失败: ${error.message}`);

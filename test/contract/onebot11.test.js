@@ -201,3 +201,32 @@ test('[onebot11] 自动发现账号', async (t) => {
     const accounts = await harness.adapter.listAccounts();
     assert.equal(accounts.length, 1);
 });
+
+test('[onebot11] 私聊文件：get_file 失败后按 file_id 换取下载地址', async (t) => {
+    const harness = await createHarness();
+    t.after(() => harness.dispose());
+
+    const http = await import('node:http');
+    const server = http.createServer((_req, res) => {
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end('{"info":{}}');
+    });
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    t.after(() => new Promise((resolve) => server.close(resolve)));
+    const url = `http://127.0.0.1:${server.address().port}/uigf.json`;
+
+    harness.answer({
+        get_private_file_url: { status: 'ok', retcode: 0, data: { url } },
+    });
+    harness.received.length = 0;
+
+    const buffer = await harness.adapter.downloadMedia(
+        { type: 'file', data: { file_id: 'a1b2c3', name: 'uigf.json' } },
+        { detail_type: 'private', user_id: '20002', group_id: undefined }
+    );
+    assert.equal(buffer?.toString(), '{"info":{}}');
+    const call = harness.received.find((item) => item.action === 'get_private_file_url');
+    assert.ok(call, '应调用 get_private_file_url');
+    assert.equal(call.params.file_id, 'a1b2c3');
+    assert.equal(call.params.user_id, '20002');
+});

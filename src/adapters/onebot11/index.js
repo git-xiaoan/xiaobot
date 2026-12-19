@@ -182,21 +182,22 @@ export class OneBot11Adapter extends Adapter {
      *
      * OneBot v11 各实现的 `file` 字段形态不一（直链 / 会话内文件名 / base64），
      * 因此按类型逐个尝试：段里若已带 `qq.url` 优先用它（免一次往返），
-     * 否则调对应的下载动作换回可读来源。
+     * 否则调对应的下载动作换回可读来源；私聊 / 群文件再走扩展动作换下载地址。
      *
      * @param {any} segment
+     * @param {any} [event] 所属事件（取 user_id / group_id 换文件地址）
      * @returns {Promise<Buffer | null>}
      */
-    async downloadMedia(segment) {
+    async downloadMedia(segment, event) {
         const data = segment?.data ?? {};
-        // 段里自带的直链（NapCat 等会把 url 放进扩展字段）
+        // 段里自带的直链（NapCat 等会把 url 放进扩展字段）；与 file_id 同值时跳过，避免重复尝试
         const hint = data['qq.url'];
-        if (typeof hint === 'string' && /^https?:\/\//i.test(hint)) {
+        if (typeof hint === 'string' && /^https?:\/\//i.test(hint) && hint !== data.file_id) {
             const viaHint = await super.downloadMedia({ ...segment, data: { ...data, file_id: hint } });
             if (viaHint) return viaHint;
         }
 
-        const handled = await super.downloadMedia(segment);
+        const handled = await super.downloadMedia(segment, event);
         if (handled) return handled;
 
         if (!this.#transport) return null;
@@ -207,19 +208,74 @@ export class OneBot11Adapter extends Adapter {
         if (!action) return null;
 
         try {
-            const raw = await this.#transport.send({ action, params: { file: fileId } });
-            const response = toV12Response(raw);
-            if (response.status !== 'ok') return null;
+            // 先按标准动作（参数名 file）尝试，失败再试 NapCat 的 file_id 参数
+            const candidates = [{ file: fileId }, { file_id: fileId }];
+            for (const params of candidates) {
+                const raw = await this.#transport.send({ action, params });
+                const response = toV12Response(raw);
+                if (response.status === 'ok') {
+                    const buffer = await this.#resultBuffer(response.data);
+                    if (buffer) return buffer;
+                }
+            }
 
-            const result = response.data ?? {};
-            // 各实现返回的形态：base64://、file://绝对路径、http 直链、或纯本地文件名
-            for (const candidate of [result.base64, result.url, result.file]) {
-                if (typeof candidate !== 'string' || !candidate) continue;
-                const buffer = await this.#bufferOf(candidate);
-                if (buffer) return buffer;
+            // 私聊 / 群文件：用 file_id 换下载地址
+            if (segment.type === 'file') {
+                const url = await this.#fileUrlOf(fileId, event, data);
+                if (url) {
+                    const viaUrl = await super.downloadMedia({ type: 'file', data: { file_id: url } });
+                    if (viaUrl) return viaUrl;
+                }
             }
         } catch (error) {
             logger.debug(`onebot11 下载媒体失败: ${error.message}`);
+        }
+        return null;
+    }
+
+    /** 下载动作的返回数据 → 字节 */
+    async #resultBuffer(result) {
+        if (!result || typeof result !== 'object') return null;
+        // 各实现返回的形态：base64://、file://绝对路径、http 直链、或纯本地文件名
+        for (const candidate of [result.base64, result.url, result.file, result.file_path]) {
+            if (typeof candidate !== 'string' || !candidate) continue;
+            const buffer = await this.#bufferOf(candidate);
+            if (buffer) return buffer;
+        }
+        return null;
+    }
+
+    /**
+     * 调用实现端扩展动作换取文件下载地址
+     *
+     * 群文件走 `get_group_file_url`（group_id + file_id + busid），
+     * 私聊离线文件走 `get_private_file_url`（user_id + file_id）。
+     */
+    async #fileUrlOf(fileId, event, data) {
+        const groupId = toId(event?.group_id);
+        const userId = toId(event?.user_id);
+        let attempts = [];
+        if (groupId) {
+            attempts = [
+                { action: 'get_group_file_url', params: { group_id: groupId, file_id: fileId } },
+                {
+                    action: 'get_group_file_url',
+                    params: { group_id: groupId, file_id: fileId, busid: Number(data.busid) || 0 },
+                },
+            ];
+        } else if (userId) {
+            attempts = [{ action: 'get_private_file_url', params: { user_id: userId, file_id: fileId } }];
+        }
+        for (const attempt of attempts) {
+            try {
+                const raw = await this.#transport.send(attempt);
+                const response = toV12Response(raw);
+                if (response.status !== 'ok') continue;
+                const url = typeof response.data === 'string' ? response.data : response.data?.url;
+                if (typeof url === 'string' && /^https?:\/\//i.test(url)) return url;
+            } catch (error) {
+                logger.debug(`onebot11 ${attempt.action} 失败: ${error.message}`);
+            }
         }
         return null;
     }

@@ -51,8 +51,17 @@ function segmentFromV11(segment) {
         case 'video':
             return { type: 'video', data: { file_id: String(data.file ?? data.url ?? '') } };
 
-        case 'file':
-            return { type: 'file', data: { file_id: String(data.file ?? data.url ?? '') } };
+        case 'file': {
+            // NapCat 会把文件信息拆成 file_id / file_name / file_size 等多个字段
+            const fileId = String(data.file_id ?? data.id ?? data.file ?? data.url ?? '');
+            const mapped = { type: 'file', data: { file_id: fileId } };
+            const name = String(data.file_name ?? data.name ?? '').trim();
+            if (name) mapped.data.name = name;
+            if (data.file_size != null) mapped.data['qq.file_size'] = String(data.file_size);
+            if (data.busid != null) mapped.data.busid = String(data.busid);
+            if (data.url) mapped.data['qq.url'] = data.url;
+            return mapped;
+        }
 
         case 'reply':
             return { type: 'reply', data: { message_id: toId(data.id) } };

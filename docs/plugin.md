@@ -18,7 +18,7 @@
 
 ## 隔离
 
-插件默认全部启用；`plugin.yaml` 的 `plugins` 映射可以按插件单独停用（`enabled: false`）。框架侧不做权限控制：插件能调用所有动作、读写存储、收到全部事件，由插件自己管理；服务提供方不可用时明确抛出 `PluginError`。
+插件默认全部启用（示例插件 `example` 默认停用）；`plugin.yaml` 的 `plugins` 映射可以按插件单独停用（`enabled: false`）。框架侧不做权限控制：插件能调用所有动作、读写存储、收到全部事件，由插件自己管理；服务提供方不可用时明确抛出 `PluginError`。
 
 ```mermaid
 flowchart TD

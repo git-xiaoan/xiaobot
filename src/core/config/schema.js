@@ -78,6 +78,9 @@ export function substituteEnv(input, env = process.env) {
 
 /**
  * 深度合并：对象递归合并，数组与标量由 override 覆盖
+ *
+ * 上层的 `null` 视为「没写」：YAML 里 `plugins:` 后只留注释或留空解析出来就是 `null`，
+ * 不能让它把默认层的整段配置抹掉。
  * @param {any} base
  * @param {any} override
  */
@@ -85,6 +88,7 @@ export function deepMerge(base, override) {
     if (!isRecord(base) || !isRecord(override)) return override === undefined ? base : override;
     const result = { ...base };
     for (const [key, value] of Object.entries(override)) {
+        if (value === null || value === undefined) continue;
         result[key] = isRecord(value) && isRecord(base[key]) ? deepMerge(base[key], value) : value;
     }
     return result;

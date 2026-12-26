@@ -91,6 +91,25 @@ test('深度合并：对象递归、数组覆盖', () => {
     assert.deepEqual(merged, { a: { b: 1, c: 3 }, list: [9] });
 });
 
+test('深度合并：上层的 null 视为没写，不抹掉默认层', () => {
+    assert.deepEqual(deepMerge({ a: { b: 1 } }, { a: null }), { a: { b: 1 } });
+    assert.deepEqual(deepMerge({ a: { b: 1 } }, { a: { b: null } }), { a: { b: 1 } });
+});
+
+test('plugin.yaml：默认层停用的插件不会被用户层的空 plugins 抹掉，显式写 enabled: true 可重新启用', async () => {
+    const { defaults, user } = await fakeProject('cfg-plugin-null-');
+    await write(defaults, 'plugin.yaml', 'plugins:\n  example:\n    enabled: false\n');
+    // 旧版模板拷过去的用户层只有 `plugins:` 一行加注释
+    await write(user, 'plugin.yaml', 'plugins:\n  # untrusted:\n  #     enabled: false\n');
+
+    const config = await loadFrom(defaults, user);
+    assert.deepEqual(config.plugin.plugins, { example: { enabled: false } });
+
+    await write(user, 'plugin.yaml', 'plugins:\n  example:\n    enabled: true\n');
+    const enabled = await loadFrom(defaults, user);
+    assert.deepEqual(enabled.plugin.plugins, { example: { enabled: true } });
+});
+
 test('平台名格式校验', () => {
     assert.equal(isValidPlatform('qq'), true);
     assert.equal(isValidPlatform('zulip.my-instance'), true);

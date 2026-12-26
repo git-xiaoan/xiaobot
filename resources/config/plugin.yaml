@@ -13,6 +13,10 @@
 plugins:
     # 键 = 插件 ID（即 package.json 的 name）
     # 只列要停用的插件
-    #
+
+    # 示例插件：只演示用法，默认停用
+    example:
+        enabled: false
+
     # untrusted:
     #     enabled: false

@@ -1118,6 +1118,41 @@ test('手动操作进行中到来的重扫推迟到操作结束后', async (t) =
     });
 });
 
+test('manual 作用域内到来的重扫推迟到作用域结束后', async (t) => {
+    const { dir, manager } = await makeManager();
+    t.after(async () => {
+        await manager.shutdown();
+        await rm(dir, { recursive: true, force: true });
+        await removePluginStorage('t-late');
+        await removePluginData('t-late');
+    });
+
+    await manager.discover();
+    await manager.startEnabled();
+    manager.watch({ intervalMs: 5000, debounceMs: 20 });
+
+    const lateDir = path.join(dir, 't-late');
+    await manager.manual(async () => {
+        await mkdir(path.join(lateDir, 'src'), { recursive: true });
+        await writeFile(
+            path.join(lateDir, 'package.json'),
+            JSON.stringify({ name: 't-late', version: '1.0.0', type: 'module', main: 'src/index.js' })
+        );
+        await writeFile(
+            path.join(lateDir, 'src/index.js'),
+            `import { Plugin } from 'xiaobot/sdk';\nexport default class Late extends Plugin {\n    constructor() { super({ title: 'late' }); }\n}\n`
+        );
+        // 等过防抖窗口：watcher 已收到变动，但作用域未结束不应重扫
+        await new Promise((resolve) => setTimeout(resolve, 200));
+        assert.equal(manager.get('t-late'), null, 'manual 作用域内不应触发重扫');
+    });
+
+    await waitFor(() => manager.get('t-late')?.state === 'active', {
+        timeout: 3000,
+        message: 'manual 作用域结束后应补扫并启动新插件',
+    });
+});
+
 test.after(async () => {
     await Promise.all(tempDirs.map((dir) => rm(dir, { recursive: true, force: true })));
     // 插件数据目录是硬编码常量，测试用唯一 ID 隔离，跑完自己删

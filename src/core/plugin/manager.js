@@ -88,6 +88,25 @@ export class PluginManager {
         void this.#rescan();
     }
 
+    /**
+     * 手动操作作用域：期间到来的重扫推迟到作用域结束后执行
+     *
+     * 供跨多次实例操作的批量流程使用（如插件更新：拉取会改动插件目录，
+     * 逐个重载期间不能让重扫插进来）。
+     * @template T
+     * @param {() => Promise<T>} fn
+     * @returns {Promise<T>}
+     */
+    async manual(fn) {
+        this.#assertIdle();
+        this.#beginManual();
+        try {
+            return await fn();
+        } finally {
+            this.#endManual();
+        }
+    }
+
     /** 某插件是否允许启动（未配置即启用） */
     enabledOf(id) {
         return this.#policy.enabledOf(id);

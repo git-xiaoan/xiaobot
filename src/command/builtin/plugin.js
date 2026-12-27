@@ -150,39 +150,47 @@ export async function updatePlugins(session, plugins, target, pullFn = pullPlugi
     // 回执放进后台任务：放在外面 await，一旦发送抛错就再也不会释放锁
     background(async () => {
         try {
-            await session.reply(`正在拉取更新：${all ? `全部 ${targets.length} 个插件` : target}`);
-            const result = await pullFn(targets, { force });
-            await session.reply(formatPluginReport(result));
+            // 拉取会改动插件目录并触发目录重扫；整段包进手动作用域，
+            // 逐个重载期间不让重扫插进来（否则后续重载会被「重扫进行中」拒绝）
+            await plugins.manual(async () => {
+                await session.reply(`正在拉取更新：${all ? `全部 ${targets.length} 个插件` : target}`);
+                const result = await pullFn(targets, { force });
+                await session.reply(formatPluginReport(result));
 
-            // 只在代码确实变了才重载，避免无谓的线程重建
-            const changed = result.updated.filter((entry) => entry.changed);
-            const reloaded = [];
-            for (const item of changed) {
-                // 新版本可能增删依赖：装不上就不重载，保留旧实例继续跑
-                const dir = dirOf(plugins, item.id);
-                if (dir) {
-                    const deps = await installDeps(dir);
-                    if (!deps.ok) {
-                        logger.error(`插件 ${item.id} 依赖安装失败: ${deps.detail || deps.reason}`);
-                        continue;
+                // 只在代码确实变了才重载，避免无谓的线程重建
+                const changed = result.updated.filter((entry) => entry.changed);
+                const reloaded = [];
+                for (const item of changed) {
+                    // 新版本可能增删依赖：装不上就不重载，保留旧实例继续跑
+                    const dir = dirOf(plugins, item.id);
+                    if (dir) {
+                        const deps = await installDeps(dir);
+                        if (!deps.ok) {
+                            logger.error(`插件 ${item.id} 依赖安装失败: ${deps.detail || deps.reason}`);
+                            continue;
+                        }
+                    }
+                    try {
+                        await plugins.reload(item.id);
+                        logger.info(`插件 ${item.id} 已重载（代次 ${plugins.get(item.id)?.generation}）`);
+                        reloaded.push(item.id);
+                    } catch (error) {
+                        logger.error(`插件 ${item.id} 重载失败: ${messageOf(error)}`);
                     }
                 }
-                try {
-                    await plugins.reload(item.id);
-                    logger.info(`插件 ${item.id} 已重载（代次 ${plugins.get(item.id)?.generation}）`);
-                    reloaded.push(item.id);
-                } catch (error) {
-                    logger.error(`插件 ${item.id} 重载失败: ${messageOf(error)}`);
-                }
-            }
 
-            if (changed.length) {
-                const failed = changed.length - reloaded.length;
-                await session.reply(
-                    `已重载 ${reloaded.length} 个插件${reloaded.length ? `：${reloaded.join(', ')}` : ''}` +
-                        (failed > 0 ? `，${failed} 个重载失败（详见日志）` : '')
-                );
-            }
+                if (changed.length) {
+                    const failed = changed.length - reloaded.length;
+                    await session.reply(
+                        `已重载 ${reloaded.length} 个插件${reloaded.length ? `：${reloaded.join(', ')}` : ''}` +
+                            (failed > 0 ? `，${failed} 个重载失败（详见日志）` : '')
+                    );
+                }
+            });
+        } catch (error) {
+            // 后台任务里的异常本身不会回复用户（如重扫进行中进不了手动作用域）
+            await session.reply(`插件更新失败：${messageOf(error)}`);
+            throw error;
         } finally {
             updating.release();
         }

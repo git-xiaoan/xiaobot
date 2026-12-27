@@ -21,7 +21,7 @@ function fakeSession() {
     };
 }
 
-/** 假的插件管理器：只需 list / get / reload */
+/** 假的插件管理器：只需 list / get / reload / manual */
 function fakePlugins(ids = ['a', 'b']) {
     const instances = new Map(ids.map((id) => [id, { id, dir: `/tmp/${id}`, generation: 1 }]));
     const reloaded = [];
@@ -34,6 +34,7 @@ function fakePlugins(ids = ['a', 'b']) {
             reloaded.push(id);
             return instances.get(id);
         },
+        manual: async (fn) => await fn(),
     };
 }
 
@@ -583,6 +584,26 @@ test('插件更新：重载失败时报告数量', async (t) => {
     await whenIdle();
 
     assert.match(session.replies.at(-1), /1 个重载失败/);
+});
+
+test('插件更新：进不了手动作用域时告知用户，不留静默失败', async (t) => {
+    const session = fakeSession();
+    const plugins = fakePlugins(['a']);
+    // 重扫进行中：manual 直接抛错
+    plugins.manual = async () => {
+        throw new Error('插件目录变动重扫进行中，请稍后再试');
+    };
+    t.after(() => whenIdle());
+
+    await updatePlugins(session, plugins, 'a', async () => ({
+        updated: [{ id: 'a', changed: true, commits: 1 }],
+        skipped: [],
+        failed: [],
+    }));
+    await whenIdle();
+
+    assert.deepEqual(session.replies, ['插件更新失败：插件目录变动重扫进行中，请稍后再试']);
+    assert.deepEqual(plugins.reloaded, [], '没进作用域就不应重载');
 });
 
 test('插件更新：未知插件直接拒绝', async () => {
